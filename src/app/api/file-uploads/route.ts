@@ -19,6 +19,9 @@ import type { Database } from '@/types/supabase';
 import { logApiError, logDatabaseError, logAuthError } from '@/lib/error-logging';
 import { buildErrorResponse } from '@/lib/error-response-builder';
 import { RETRY_CONFIG } from '@/config/upload-config';
+import { withAuth } from '@/lib/auth-middleware';
+import { resolveOwnedApplicationUploads } from '@/lib/job-application-uploads';
+import type { FileUpload } from '@prisma/client';
 
 // Type definitions for application_sessions
 type ApplicationSession = Database['public']['Tables']['application_sessions']['Row'];
@@ -1024,14 +1027,55 @@ export async function POST(request: NextRequest) {
   }
 }
 
+// Duplicates the ownership rule in file-uploads/get/route.ts; unified in a follow-up PR.
+const STAFF_ROLES = ["ADMIN", "SUPER_ADMIN", "HELPDESK"];
+
+const FILE_NOT_FOUND = { error: "File not found" };
+
+async function callerOwnsFile(file: FileUpload, userId: string): Promise<boolean> {
+  if (file.userId) {
+    return file.userId === userId;
+  }
+  if (file.cateringRequestId) {
+    const order = await prisma.cateringRequest.findFirst({
+      where: { id: file.cateringRequestId, userId, deletedAt: null },
+      select: { id: true },
+    });
+    return order !== null;
+  }
+  if (file.onDemandId) {
+    const order = await prisma.onDemand.findFirst({
+      where: { id: file.onDemandId, userId, deletedAt: null },
+      select: { id: true },
+    });
+    return order !== null;
+  }
+  return false;
+}
+
+/**
+ * Order attachments uploaded before the order exists are stored with no
+ * owner. Any signed-in user may remove one until it is linked to an entity.
+ */
+function isUnclaimedTemporaryOrderFile(file: FileUpload): boolean {
+  return (
+    file.isTemporary &&
+    file.userId === null &&
+    file.cateringRequestId === null &&
+    file.onDemandId === null &&
+    file.jobApplicationId === null &&
+    typeof file.filePath === "string" &&
+    file.filePath.startsWith("orders/")
+  );
+}
+
 export async function DELETE(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    let fileUrl = searchParams.get('fileUrl');
     let fileIdParam = searchParams.get('fileId');
 
     // Fallback: some clients send JSON body instead of query params
-    if (!fileUrl && !fileIdParam) {
+    if (!fileIdParam) {
       try {
         const contentType = request.headers.get('content-type') || '';
         // Be tolerant of different body encodings and environments
@@ -1045,7 +1089,6 @@ export async function DELETE(request: NextRequest) {
             // Type-safe property access for parsed body
             if (parsed && typeof parsed === 'object') {
               const parsedObj = parsed as Record<string, unknown>;
-              if (typeof parsedObj.fileUrl === 'string') fileUrl = parsedObj.fileUrl;
               if (typeof parsedObj.fileId === 'string') fileIdParam = parsedObj.fileId;
             }
           } catch {
@@ -1057,46 +1100,61 @@ export async function DELETE(request: NextRequest) {
       }
     }
 
-    
-    if (!fileUrl && !fileIdParam) {
+    if (!fileIdParam) {
       return NextResponse.json(
-        { error: "Either fileUrl or fileId is required" },
+        { error: "fileId is required" },
         { status: 400 },
       );
     }
 
-    // Initialize Prisma client to find and delete the file record
-    let fileRecord;
+    // Identify the caller before reading any file record.
+    const auth = await withAuth(request, { requireAuth: false });
+    if (!auth.success) {
+      return auth.response ?? NextResponse.json({ error: "Authentication error" }, { status: 500 });
+    }
+    const caller = auth.context.user;
+    const uploadToken = request.headers.get('x-upload-token');
 
-    if (fileIdParam) {
-      // Find file by ID
-      fileRecord = await prisma.fileUpload.findUnique({
+    if (!caller && !uploadToken) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
+
+    let fileRecord: FileUpload | null = null;
+
+    if (caller) {
+      const candidate = await prisma.fileUpload.findUnique({
         where: { id: fileIdParam },
       });
-
-      if (!fileRecord) {
-        return NextResponse.json(
-          { error: "File not found" },
-          { status: 404 },
-        );
+      const callerIsStaff = STAFF_ROLES.includes(caller.type?.toUpperCase());
+      if (
+        candidate &&
+        (callerIsStaff ||
+          (await callerOwnsFile(candidate, caller.id)) ||
+          isUnclaimedTemporaryOrderFile(candidate))
+      ) {
+        fileRecord = candidate;
       }
+    }
 
-          } else {
-      // Find file by URL
-      fileRecord = await prisma.fileUpload.findFirst({
-        where: { 
-          fileUrl: fileUrl as string 
-        },
+    // Applicant uploads: same session check the application submit uses.
+    if (!fileRecord && uploadToken) {
+      const owned = await resolveOwnedApplicationUploads({
+        uploadToken,
+        fileIds: [fileIdParam],
+        supabaseAdmin: await createAdminClient(),
+        prisma,
       });
-
-      if (!fileRecord) {
-                return NextResponse.json(
-          { error: "File not found" },
-          { status: 404 },
-        );
+      if (owned.ok) {
+        fileRecord = owned.files[0] ?? null;
+      } else if (owned.status !== 400) {
+        return NextResponse.json({ error: owned.error }, { status: owned.status });
       }
+    }
 
-          }
+    // Missing and not-permitted files get the same response.
+    if (!fileRecord) {
+      return NextResponse.json(FILE_NOT_FOUND, { status: 404 });
+    }
 
     // Determine the bucket and path from the fileUrl
     let bucketName = STORAGE_BUCKETS.DEFAULT;
