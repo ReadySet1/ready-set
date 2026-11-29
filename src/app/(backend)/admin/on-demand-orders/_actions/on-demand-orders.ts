@@ -9,7 +9,8 @@ import { Prisma } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 import { createClient } from '@/utils/supabase/server';
 import { notifyOrderCreated } from '@/services/orders/notifyOrderCreated';
-import { siteOrigin } from '@/lib/site-url';
+import * as Sentry from '@sentry/nextjs';
+import { linkTemporaryUploads, isTempEntityId } from '@/lib/file-uploads/link-temporary-uploads';
 import { runAfterResponse } from '@/lib/api/after-response';
 import { getStaffCaller } from '@/lib/auth/staff-caller';
 import { getActionCaller } from '@/lib/auth/driver-ownership';
@@ -194,40 +195,15 @@ export async function createOnDemandOrder(formData: CreateOnDemandOrderInput): P
     );
 
     // 3. Update any temporary file associations
-    if (tempEntityId) {
+    if (tempEntityId && !isTempEntityId(tempEntityId)) {
+      console.warn('[createOnDemandOrder] tempEntityId has an unexpected format; uploads were not linked');
+    } else if (tempEntityId) {
       try {
-        // Call the API to update file associations
-        const baseUrl = siteOrigin();
-        const updateUrl = `${baseUrl}/api/file-uploads/update-entity`;
-
-        const updateData = {
-          oldEntityId: tempEntityId,
-          newEntityId: newOrder.id,
-          entityType: 'on_demand',
-        };
-
-        const response = await fetch(updateUrl, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(updateData),
-        });
-
-        if (!response.ok) {
-          // Add retry logic in case of failure
-          await new Promise(resolve => setTimeout(resolve, 1000));
-
-          await fetch(updateUrl, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(updateData),
-          });
-        }
-      } catch {
-        // Silently ignore file association errors - don't fail the order creation
+        await linkTemporaryUploads({ tempEntityId, newEntityId: newOrder.id, target: 'on_demand' });
+      } catch (error) {
+        // Don't fail the order creation if linking fails, but make it visible
+        console.error('Error linking temporary uploads:', error);
+        Sentry.captureException(error, { tags: { operation: 'link-temporary-uploads-on-demand' } });
       }
 
       // Also try to update storage paths for any temporary files
