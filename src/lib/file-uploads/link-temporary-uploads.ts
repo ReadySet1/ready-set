@@ -6,8 +6,7 @@ const TEMP_ENTITY_ID_RE =
 
 export type LinkTarget = "catering" | "on_demand";
 
-/** Storage folders POST /api/file-uploads writes temporary uploads under. */
-// Must match the folder list of the /api/file-uploads delete rule; unified in a follow-up PR.
+/** Must match the folders POST /api/file-uploads writes temporary order uploads to. */
 const FOLDERS: Record<LinkTarget, string[]> = {
   catering: ["catering_order", "catering_request"],
   on_demand: ["orders/on-demand"],
@@ -19,8 +18,8 @@ export function isTempEntityId(id: string): boolean {
 
 /**
  * Attach the temporary uploads stored under `tempEntityId` to a newly created
- * order. Matches only unlinked temporary rows whose stored path sits directly
- * in that temporary folder, in a single statement (all or nothing).
+ * order. Matches only unlinked temporary rows whose stored path is under that
+ * temporary folder, in a single statement (all or nothing).
  *
  * Performs no authorization: callers must have verified that the current user
  * may attach files to `newEntityId` before calling this.

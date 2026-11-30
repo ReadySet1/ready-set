@@ -41,7 +41,10 @@ jest.mock("@/lib/file-uploads/link-temporary-uploads", () => ({
   linkTemporaryUploads: jest.fn(),
 }));
 
-jest.mock("@sentry/nextjs", () => ({ captureException: jest.fn() }));
+jest.mock("@sentry/nextjs", () => ({
+  captureException: jest.fn(),
+  captureMessage: jest.fn(),
+}));
 
 jest.mock("@/services/orders/notifyOrderCreated");
 jest.mock("@/lib/api/after-response", () => ({
@@ -196,6 +199,11 @@ describe("createOnDemandOrder — temporary upload linking", () => {
     expect(warnSpy).toHaveBeenCalledTimes(1);
     expect(warnSpy.mock.calls[0].join(" ")).toMatch(/unexpected format/i);
     expect(warnSpy.mock.calls[0].join(" ")).not.toContain(malformed);
+    expect(Sentry.captureMessage).toHaveBeenCalledWith(
+      "tempEntityId has an unexpected format",
+      { level: "warning", tags: { operation: "link-temporary-uploads-on-demand" } },
+    );
+    expect(JSON.stringify(Sentry.captureMessage.mock.calls)).not.toContain(malformed);
   });
 
   it("still creates the order and reports to Sentry when linking fails", async () => {

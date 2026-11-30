@@ -161,6 +161,10 @@ export async function createCateringOrder(formData: CreateCateringOrderInput): P
     // 3. Update any temporary file associations
     if (tempEntityId && !isTempEntityId(tempEntityId)) {
       console.warn('[createCateringOrder] tempEntityId has an unexpected format; uploads were not linked');
+      Sentry.captureMessage('tempEntityId has an unexpected format', {
+        level: 'warning',
+        tags: { operation: 'link-temporary-uploads-catering' },
+      });
     } else if (tempEntityId) {
       try {
         await linkTemporaryUploads({ tempEntityId, newEntityId: newOrder.id, target: 'catering' });

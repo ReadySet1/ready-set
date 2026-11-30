@@ -197,6 +197,10 @@ export async function createOnDemandOrder(formData: CreateOnDemandOrderInput): P
     // 3. Update any temporary file associations
     if (tempEntityId && !isTempEntityId(tempEntityId)) {
       console.warn('[createOnDemandOrder] tempEntityId has an unexpected format; uploads were not linked');
+      Sentry.captureMessage('tempEntityId has an unexpected format', {
+        level: 'warning',
+        tags: { operation: 'link-temporary-uploads-on-demand' },
+      });
     } else if (tempEntityId) {
       try {
         await linkTemporaryUploads({ tempEntityId, newEntityId: newOrder.id, target: 'on_demand' });
