@@ -325,6 +325,20 @@ describe('DELETE /api/file-uploads', () => {
       expect(res.status).toBe(200);
       expectDeleted();
     });
+
+    it.each([
+      ['an unknown', 'unknown-token', () => {}],
+      ['a completed', TOKEN, () => { sessions = [makeSession({ completed: true })]; }],
+    ])('returns 404 to a non-owner sending %s upload token', async (_label, token, setup) => {
+      signedIn('CLIENT');
+      setup();
+      files[FILE_ID] = makeFile({ userId: OTHER_ID });
+
+      const res = await DELETE(del(`?fileId=${FILE_ID}`, { 'x-upload-token': token }));
+
+      expect(res.status).toBe(404);
+      expectNothingDeleted();
+    });
   });
 
   // Pickup photos, proofs of delivery and signatures: staff-only, whoever

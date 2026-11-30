@@ -1174,7 +1174,9 @@ export async function DELETE(request: NextRequest) {
       });
       if (owned.ok) {
         fileRecord = owned.files[0] ?? null;
-      } else if (owned.status !== 400) {
+      } else if (!caller && owned.status !== 400) {
+        // Session errors are reported only to anonymous applicants; a
+        // signed-in caller gets the same 404 as any not-permitted file.
         return NextResponse.json({ error: owned.error }, { status: owned.status });
       }
     }

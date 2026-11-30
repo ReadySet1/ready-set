@@ -30,4 +30,16 @@ describe('useJobApplicationUpload deleteFile', () => {
     expect(init.headers['x-upload-token']).toBe('session-token');
     expect(JSON.parse(init.body)).toEqual({ fileId: 'file-1' });
   });
+
+  it('omits the upload token header when there is no token', async () => {
+    const { result } = renderHook(() =>
+      useJobApplicationUpload({ entityType: 'job_application', uploadToken: null }),
+    );
+
+    await act(async () => {
+      await result.current.deleteFile('file-1');
+    });
+
+    expect(fetchMock.mock.calls[0][1].headers).not.toHaveProperty('x-upload-token');
+  });
 });
