@@ -16,7 +16,8 @@ import {
 } from './schemas';
 import { createClient } from '@/utils/supabase/server';
 import { notifyOrderCreated } from '@/services/orders/notifyOrderCreated';
-import { siteOrigin } from '@/lib/site-url';
+import * as Sentry from '@sentry/nextjs';
+import { linkTemporaryUploads, isTempEntityId } from '@/lib/file-uploads/link-temporary-uploads';
 import { runAfterResponse } from '@/lib/api/after-response';
 import { getStaffCaller } from '@/lib/auth/staff-caller';
 import { getActionCaller } from '@/lib/auth/driver-ownership';
@@ -158,58 +159,19 @@ export async function createCateringOrder(formData: CreateCateringOrderInput): P
     );
 
     // 3. Update any temporary file associations
-    if (tempEntityId) {
+    if (tempEntityId && !isTempEntityId(tempEntityId)) {
+      console.warn('[createCateringOrder] tempEntityId has an unexpected format; uploads were not linked');
+      Sentry.captureMessage('tempEntityId has an unexpected format', {
+        level: 'warning',
+        tags: { operation: 'link-temporary-uploads-catering' },
+      });
+    } else if (tempEntityId) {
       try {
-                
-        // Call the API to update file associations
-        const baseUrl = siteOrigin();
-        const updateUrl = `${baseUrl}/api/file-uploads/update-entity`;
-                
-        const updateData = {
-          oldEntityId: tempEntityId,
-          newEntityId: newOrder.id,
-          entityType: 'catering_request',
-        };
-                
-        const response = await fetch(updateUrl, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(updateData),
-        });
-        
-        if (response.ok) {
-          const result = await response.json();
-                  } else {
-          const errorText = await response.text();
-          console.error(`Failed to update file associations: ${response.status} - ${errorText}`);
-          
-          // Add retry logic in case of failure
-                    await new Promise(resolve => setTimeout(resolve, 1000));
-          
-          const retryResponse = await fetch(updateUrl, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(updateData),
-          });
-          
-          if (retryResponse.ok) {
-            const retryResult = await retryResponse.json();
-                      } else {
-            console.error('Retry failed to update file associations:', await retryResponse.text());
-          }
-        }
+        await linkTemporaryUploads({ tempEntityId, newEntityId: newOrder.id, target: 'catering' });
       } catch (error) {
-        // Log but don't fail the order creation if file update fails
-        console.error('Error updating file associations:', error);
-        
-        // Make sure we have enough details for debugging
-        if (error instanceof Error) {
-          console.error(`Error stack: ${error.stack}`);
-        }
+        // Don't fail the order creation if linking fails, but make it visible
+        console.error('Error linking temporary uploads:', error);
+        Sentry.captureException(error, { tags: { operation: 'link-temporary-uploads-catering' } });
       }
 
       // Also try to update storage paths for any temporary files

@@ -13,6 +13,11 @@ jest.mock("@/lib/db/prisma", () => {
   const mockPrisma: any = {
     address: { create: jest.fn() },
     onDemand: { create: jest.fn() },
+    fileUpload: {
+      findMany: jest.fn().mockResolvedValue([]),
+      update: jest.fn(),
+      updateMany: jest.fn(),
+    },
   };
   mockPrisma.$transaction = jest.fn((callback: (tx: any) => unknown) =>
     callback(mockPrisma),
@@ -20,13 +25,26 @@ jest.mock("@/lib/db/prisma", () => {
   return { prisma: mockPrisma };
 });
 
+const mockStorageList = jest.fn().mockResolvedValue({ data: [], error: null });
+
 jest.mock("@/utils/supabase/server", () => ({
   createClient: jest.fn(async () => ({
     auth: { getUser: jest.fn().mockResolvedValue({ data: { user: null } }) },
+    storage: { from: jest.fn(() => ({ list: mockStorageList })) },
   })),
 }));
 
 jest.mock("@/lib/auth/staff-caller", () => ({ getStaffCaller: jest.fn() }));
+
+jest.mock("@/lib/file-uploads/link-temporary-uploads", () => ({
+  ...jest.requireActual("@/lib/file-uploads/link-temporary-uploads"),
+  linkTemporaryUploads: jest.fn(),
+}));
+
+jest.mock("@sentry/nextjs", () => ({
+  captureException: jest.fn(),
+  captureMessage: jest.fn(),
+}));
 
 jest.mock("@/services/orders/notifyOrderCreated");
 jest.mock("@/lib/api/after-response", () => ({
@@ -118,5 +136,94 @@ describe("createOnDemandOrder — notification dispatch", () => {
       orderType: "on_demand",
       source: "admin_dashboard",
     });
+  });
+});
+
+describe("createOnDemandOrder — temporary upload linking", () => {
+  const { prisma } = jest.requireMock("@/lib/db/prisma");
+  const { getStaffCaller } = jest.requireMock("@/lib/auth/staff-caller");
+  const { linkTemporaryUploads } = jest.requireMock(
+    "@/lib/file-uploads/link-temporary-uploads",
+  );
+  const Sentry = jest.requireMock("@sentry/nextjs");
+  const NEW_ORDER_ID = "order-od-new-2";
+  const TEMP_ID = "temp-3f2b8c1e-9a4d-4e7f-8b2a-1c5d6e7f8a9b";
+
+  let fetchSpy: jest.Mock;
+  let warnSpy: jest.SpyInstance;
+  let errorSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    getStaffCaller.mockResolvedValue({ userId: "admin-1", isPrivileged: true });
+    prisma.address.create.mockResolvedValue({ id: "addr-new" });
+    prisma.onDemand.create.mockResolvedValue({
+      id: NEW_ORDER_ID,
+      orderNumber: "OD-test",
+    });
+    linkTemporaryUploads.mockResolvedValue(1);
+    fetchSpy = jest.fn();
+    global.fetch = fetchSpy as unknown as typeof fetch;
+    warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+    errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    warnSpy.mockRestore();
+    errorSpy.mockRestore();
+  });
+
+  it("links uploads to the new order directly, without an HTTP round-trip", async () => {
+    const result = await createOnDemandOrder({ ...validInput, tempEntityId: TEMP_ID });
+
+    expect(result.success).toBe(true);
+    expect(linkTemporaryUploads).toHaveBeenCalledWith({
+      tempEntityId: TEMP_ID,
+      newEntityId: NEW_ORDER_ID,
+      target: "on_demand",
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("skips linking and logs a warning when the temporary id has an unexpected format", async () => {
+    const malformed = "not-a-temp-id";
+    const result = await createOnDemandOrder({ ...validInput, tempEntityId: malformed });
+
+    expect(result.success).toBe(true);
+    expect(linkTemporaryUploads).not.toHaveBeenCalled();
+    expect(mockStorageList).not.toHaveBeenCalled();
+    expect(prisma.fileUpload.findMany).not.toHaveBeenCalled();
+    expect(prisma.fileUpload.update).not.toHaveBeenCalled();
+    expect(prisma.fileUpload.updateMany).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy.mock.calls[0].join(" ")).toMatch(/unexpected format/i);
+    expect(warnSpy.mock.calls[0].join(" ")).not.toContain(malformed);
+    expect(Sentry.captureMessage).toHaveBeenCalledWith(
+      "tempEntityId has an unexpected format",
+      { level: "warning", tags: { operation: "link-temporary-uploads-on-demand" } },
+    );
+    expect(JSON.stringify(Sentry.captureMessage.mock.calls)).not.toContain(malformed);
+  });
+
+  it("still creates the order and reports to Sentry when linking fails", async () => {
+    const failure = new Error("db unavailable");
+    linkTemporaryUploads.mockRejectedValue(failure);
+
+    const result = await createOnDemandOrder({ ...validInput, tempEntityId: TEMP_ID });
+
+    expect(result.success).toBe(true);
+    expect(result.orderId).toBe(NEW_ORDER_ID);
+    expect(Sentry.captureException).toHaveBeenCalledWith(failure, {
+      tags: { operation: "link-temporary-uploads-on-demand" },
+    });
+  });
+
+  it("does not attempt linking when no temporary id is provided", async () => {
+    const result = await createOnDemandOrder(validInput);
+
+    expect(result.success).toBe(true);
+    expect(linkTemporaryUploads).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
