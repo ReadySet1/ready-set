@@ -237,6 +237,7 @@ export function useJobApplicationUpload({
           method: "DELETE",
           headers: {
             "Content-Type": "application/json",
+            ...(uploadToken ? { "x-upload-token": uploadToken } : {}),
           },
           body: JSON.stringify({
             fileId: fileKey,
@@ -258,7 +259,7 @@ export function useJobApplicationUpload({
         throw error;
       }
     },
-    []
+    [uploadToken]
   );
 
   return {
