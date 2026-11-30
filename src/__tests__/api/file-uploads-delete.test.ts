@@ -42,6 +42,8 @@ const SESSION_ID = '44444444-4444-4444-8444-444444444444';
 const OTHER_SESSION_ID = '55555555-5555-4555-8555-555555555555';
 const APPLICATION_ID = '66666666-6666-4666-8666-666666666666';
 const FILE_ID = '77777777-7777-4777-8777-777777777777';
+const DRIVER_ID = '88888888-8888-4888-8888-888888888888';
+const TEMP_ENTITY_ID = 'temp-99999999-9999-4999-8999-999999999999';
 const TOKEN = 'session-token-a';
 const OTHER_TOKEN = 'session-token-b';
 
@@ -268,23 +270,35 @@ describe('DELETE /api/file-uploads', () => {
       expectDeleted();
     });
 
-    it('lets a signed-in user delete a temporary order attachment that is not linked yet', async () => {
-      signedIn('CLIENT');
-      files[FILE_ID] = makeFile({ isTemporary: true, filePath: 'orders/catering/temp-123-abc/a.pdf' });
+    // Folders the order forms upload temporary attachments to:
+    // CreateCateringOrderForm, CateringRequestForm and CreateOnDemandOrderForm.
+    it.each(['catering_order', 'catering_request', 'orders/on-demand'])(
+      'lets a signed-in user delete a temporary attachment in %s that is not linked yet',
+      async (folder) => {
+        signedIn('CLIENT');
+        files[FILE_ID] = makeFile({ isTemporary: true, filePath: `${folder}/${TEMP_ENTITY_ID}/a.pdf` });
 
-      const res = await DELETE(del(`?fileId=${FILE_ID}`));
+        const res = await DELETE(del(`?fileId=${FILE_ID}`));
 
-      expect(res.status).toBe(200);
-      expectDeleted();
-    });
+        expect(res.status).toBe(200);
+        expectDeleted();
+      },
+    );
 
     it.each([
       ['not temporary', { isTemporary: false }],
       ['linked to an application', { jobApplicationId: APPLICATION_ID }],
-      ['outside the orders folder', { filePath: 'general/temp-123/a.pdf' }],
+      ['outside the order folders', { filePath: `general/${TEMP_ENTITY_ID}/a.pdf` }],
+      ['inside a subfolder', { filePath: `catering_request/${TEMP_ENTITY_ID}/x/a.pdf` }],
+      ['under a temporary id of another format', { filePath: 'catering_request/temp-123-abc/a.pdf' }],
+      ['under a real order id', { filePath: `orders/catering/${ORDER_ID}/a.pdf` }],
     ])('returns 404 for an unlinked file that is %s', async (_label, overrides) => {
       signedIn('CLIENT');
-      files[FILE_ID] = makeFile({ isTemporary: true, filePath: 'orders/catering/temp-123-abc/a.pdf', ...overrides });
+      files[FILE_ID] = makeFile({
+        isTemporary: true,
+        filePath: `catering_request/${TEMP_ENTITY_ID}/a.pdf`,
+        ...overrides,
+      });
 
       const res = await DELETE(del(`?fileId=${FILE_ID}`));
 
@@ -307,6 +321,94 @@ describe('DELETE /api/file-uploads', () => {
       files[FILE_ID] = applicantFile();
 
       const res = await DELETE(del(`?fileId=${FILE_ID}`, { 'x-upload-token': TOKEN }));
+
+      expect(res.status).toBe(200);
+      expectDeleted();
+    });
+  });
+
+  // Pickup photos, proofs of delivery and signatures: staff-only, whoever
+  // owns the order or uploaded the file.
+  describe('delivery evidence', () => {
+    const evidence = (overrides: FileRow = {}) =>
+      makeFile({
+        userId: DRIVER_ID,
+        cateringRequestId: ORDER_ID,
+        category: 'proof_of_delivery',
+        filePath: `deliveries/${ORDER_ID}/pod-${ORDER_ID}-1700000000000.jpg`,
+        ...overrides,
+      });
+
+    const ownsTheOrder = () => mockedPrisma.cateringRequest.findFirst.mockResolvedValue({ id: ORDER_ID });
+
+    it('returns 404 to the order owner for a proof of delivery', async () => {
+      signedIn('CLIENT');
+      ownsTheOrder();
+      files[FILE_ID] = evidence();
+
+      const res = await DELETE(del(`?fileId=${FILE_ID}`));
+
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual({ error: 'File not found' });
+      expectNothingDeleted();
+    });
+
+    it('returns 404 to the order owner for a signature with no uploader', async () => {
+      signedIn('CLIENT');
+      ownsTheOrder();
+      files[FILE_ID] = evidence({
+        userId: null,
+        category: 'pickup_signature',
+        filePath: `deliveries/${ORDER_ID}/pickup-signature-1700000000000.png`,
+      });
+
+      const res = await DELETE(del(`?fileId=${FILE_ID}`));
+
+      expect(res.status).toBe(404);
+      expectNothingDeleted();
+    });
+
+    it('returns 404 to the order owner for an order file with no path', async () => {
+      signedIn('CLIENT');
+      ownsTheOrder();
+      files[FILE_ID] = evidence({ userId: USER_ID, category: 'catering', filePath: null });
+
+      const res = await DELETE(del(`?fileId=${FILE_ID}`));
+
+      expect(res.status).toBe(404);
+      expectNothingDeleted();
+    });
+
+    it('returns 404 to the driver who uploaded it', async () => {
+      signedIn('DRIVER', DRIVER_ID);
+      files[FILE_ID] = evidence();
+
+      const res = await DELETE(del(`?fileId=${FILE_ID}`));
+
+      expect(res.status).toBe(404);
+      expectNothingDeleted();
+    });
+
+    it.each(['ADMIN', 'SUPER_ADMIN', 'HELPDESK'])('lets %s delete it', async (role) => {
+      signedIn(role, OTHER_ID);
+      files[FILE_ID] = evidence();
+
+      const res = await DELETE(del(`?fileId=${FILE_ID}`));
+
+      expect(res.status).toBe(200);
+      expectDeleted();
+    });
+
+    it('still lets the order owner delete an attachment they uploaded to the order', async () => {
+      signedIn('CLIENT');
+      ownsTheOrder();
+      files[FILE_ID] = evidence({
+        userId: null,
+        category: 'catering-order',
+        filePath: `catering_request/${TEMP_ENTITY_ID}/a.pdf`,
+      });
+
+      const res = await DELETE(del(`?fileId=${FILE_ID}`));
 
       expect(res.status).toBe(200);
       expectDeleted();

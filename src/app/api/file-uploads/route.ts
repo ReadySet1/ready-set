@@ -1032,6 +1032,33 @@ const STAFF_ROLES = ["ADMIN", "SUPER_ADMIN", "HELPDESK"];
 
 const FILE_NOT_FOUND = { error: "File not found" };
 
+// Must match the folders the POST above writes order uploads to; unified in a
+// follow-up PR. Order forms upload temporary attachments to these folders:
+const TEMPORARY_ORDER_FOLDERS = ["catering_order", "catering_request", "orders/on-demand"];
+// Every folder the POST writes order attachments to. Files linked to an order
+// outside these folders (delivery photos, proofs of delivery, signatures) are
+// staff-only.
+const ORDER_ATTACHMENT_FOLDERS = ["catering_order/", "catering_request/", "orders/catering/", "orders/on-demand/"];
+
+// Same temporary entity id pattern as the upload linking in PR #775.
+const TEMP_ENTITY_ID = "temp-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const TEMPORARY_ORDER_PATH = new RegExp(
+  `^(?:${TEMPORARY_ORDER_FOLDERS.join("|")})/${TEMP_ENTITY_ID}/[^/]+$`,
+  "i",
+);
+
+/**
+ * A file linked to an order that is not one of its attachments, or that has
+ * no path. Only staff may delete it, whoever owns the order or uploaded it.
+ */
+function isStaffOnlyOrderFile(file: FileUpload): boolean {
+  if (!file.cateringRequestId && !file.onDemandId) {
+    return false;
+  }
+  const filePath = file.filePath;
+  return !filePath || !ORDER_ATTACHMENT_FOLDERS.some((folder) => filePath.startsWith(folder));
+}
+
 async function callerOwnsFile(file: FileUpload, userId: string): Promise<boolean> {
   if (file.userId) {
     return file.userId === userId;
@@ -1065,7 +1092,7 @@ function isUnclaimedTemporaryOrderFile(file: FileUpload): boolean {
     file.onDemandId === null &&
     file.jobApplicationId === null &&
     typeof file.filePath === "string" &&
-    file.filePath.startsWith("orders/")
+    TEMPORARY_ORDER_PATH.test(file.filePath)
   );
 }
 
@@ -1129,8 +1156,9 @@ export async function DELETE(request: NextRequest) {
       if (
         candidate &&
         (callerIsStaff ||
-          (await callerOwnsFile(candidate, caller.id)) ||
-          isUnclaimedTemporaryOrderFile(candidate))
+          (!isStaffOnlyOrderFile(candidate) &&
+            ((await callerOwnsFile(candidate, caller.id)) ||
+              isUnclaimedTemporaryOrderFile(candidate))))
       ) {
         fileRecord = candidate;
       }
