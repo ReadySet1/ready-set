@@ -5,8 +5,8 @@
     {
       "version": "2.15.0",
       "date": "2026-12-01",
-      "title": "Release 2.15.0",
-      "summary": "",
+      "title": "A clearer driver application",
+      "summary": "The driver application asks for the documents Ready Set needs, in a clearer order, and uploading or replacing files is more forgiving.",
       "changes": [
         {
           "text": "The driver application now lists optional documents last, and the review step shows them in the same order.",
