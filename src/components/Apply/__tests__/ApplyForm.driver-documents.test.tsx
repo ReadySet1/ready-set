@@ -62,6 +62,17 @@ async function submitDocumentsStep() {
   clickNext();
 }
 
+const DOCUMENT_ORDER = [
+  "Driver's License",
+  "Insurance",
+  "Second Form of ID",
+  "Vehicle Photo",
+  "Catering Bags Photo",
+  "Cart/Dolly Photo",
+  "Vehicle Registration",
+  "Food Handler's Card",
+];
+
 describe("ApplyForm driver document validation", () => {
   beforeEach(() => {
     mockFilesByCategory = {};
@@ -97,6 +108,30 @@ describe("ApplyForm driver document validation", () => {
     expect(container.querySelector('[name="hipaa"]')).toBeNull();
     expect(screen.getByText("Upload Card")).toBeInTheDocument();
     expect(screen.queryByText("Upload Card (Optional)")).not.toBeInTheDocument();
+  });
+
+  it("lists Vehicle Registration and Food Handler's Card last on the Documents step", async () => {
+    const container = await goToDocumentsStep();
+
+    // Field titles only: FileUpload renders its own nested label for the button text.
+    const titles = Array.from(container.querySelectorAll(".grid > div > label")).map((label) =>
+      label.textContent!.replace("*", "").trim(),
+    );
+    expect(titles).toEqual(DOCUMENT_ORDER);
+    expect(screen.getByText("Upload Registration (Optional)")).toBeInTheDocument();
+    expect(screen.getByText("Upload Card")).toBeInTheDocument();
+  });
+
+  it("shows the review documents in the form order under a Documents heading", async () => {
+    REQUIRED_KEYS.forEach((key) => upload(key));
+
+    await submitDocumentsStep();
+    await screen.findByRole("button", { name: "Submit Application" });
+
+    const section = screen.getByRole("heading", { name: "Documents" }).parentElement!;
+    const lines = Array.from(section.querySelectorAll("p")).map((p) => p.textContent!.split(":")[0]);
+    expect(lines).toEqual(DOCUMENT_ORDER);
+    expect(screen.queryByText("Required Documents")).not.toBeInTheDocument();
   });
 
   // Food Handler's Card stays optional: no Food Handler upload here, and submit still succeeds.

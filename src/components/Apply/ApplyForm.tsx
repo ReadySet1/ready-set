@@ -1273,46 +1273,6 @@ const JobApplicationForm = () => {
                       />
                     </div>
 
-                    {/* Vehicle Registration Upload */}
-                    <div>
-                      <label className="mb-2 block text-sm font-medium text-gray-700">
-                        Vehicle Registration
-                      </label>
-                      <FileUpload
-                        name="vehicleRegistration"
-                        label="Upload Registration (Optional)"
-                        startUpload={registrationUpload.onUpload as any}
-                        file={
-                          (registrationUpload
-                            .uploadedFiles[0] as HookUploadedFile) || null
-                        }
-                        deleteFile={registrationUpload.deleteFile}
-                        accept={generateAcceptString(IMAGE_PDF_TYPES)}
-                        isUploading={registrationUpload.isUploading}
-                        progresses={registrationUpload.progresses}
-                      />
-                    </div>
-
-                    {/* Food Handler's Card Upload */}
-                    <div>
-                      <label className="mb-2 block text-sm font-medium text-gray-700">
-                        Food Handler's Card
-                      </label>
-                      <FileUpload
-                        name="foodHandler"
-                        label="Upload Card"
-                        startUpload={foodHandlerUpload.onUpload as any}
-                        file={
-                          (foodHandlerUpload
-                            .uploadedFiles[0] as HookUploadedFile) || null
-                        }
-                        deleteFile={foodHandlerUpload.deleteFile}
-                        accept={generateAcceptString(IMAGE_PDF_TYPES)}
-                        isUploading={foodHandlerUpload.isUploading}
-                        progresses={foodHandlerUpload.progresses}
-                      />
-                    </div>
-
                     {/* Second Form of ID Upload */}
                     <div>
                       <label className="mb-2 block text-sm font-medium text-gray-700">
@@ -1405,6 +1365,46 @@ const JobApplicationForm = () => {
                         accept={generateAcceptString([".jpg", ".jpeg", ".png"])}
                         isUploading={cartDollyUpload.isUploading}
                         progresses={cartDollyUpload.progresses}
+                      />
+                    </div>
+
+                    {/* Vehicle Registration Upload */}
+                    <div>
+                      <label className="mb-2 block text-sm font-medium text-gray-700">
+                        Vehicle Registration
+                      </label>
+                      <FileUpload
+                        name="vehicleRegistration"
+                        label="Upload Registration (Optional)"
+                        startUpload={registrationUpload.onUpload as any}
+                        file={
+                          (registrationUpload
+                            .uploadedFiles[0] as HookUploadedFile) || null
+                        }
+                        deleteFile={registrationUpload.deleteFile}
+                        accept={generateAcceptString(IMAGE_PDF_TYPES)}
+                        isUploading={registrationUpload.isUploading}
+                        progresses={registrationUpload.progresses}
+                      />
+                    </div>
+
+                    {/* Food Handler's Card Upload */}
+                    <div>
+                      <label className="mb-2 block text-sm font-medium text-gray-700">
+                        Food Handler's Card
+                      </label>
+                      <FileUpload
+                        name="foodHandler"
+                        label="Upload Card"
+                        startUpload={foodHandlerUpload.onUpload as any}
+                        file={
+                          (foodHandlerUpload
+                            .uploadedFiles[0] as HookUploadedFile) || null
+                        }
+                        deleteFile={foodHandlerUpload.deleteFile}
+                        accept={generateAcceptString(IMAGE_PDF_TYPES)}
+                        isUploading={foodHandlerUpload.isUploading}
+                        progresses={foodHandlerUpload.progresses}
                       />
                     </div>
                   </div>
@@ -1530,9 +1530,7 @@ const JobApplicationForm = () => {
 
                   {isDriverRole && (
                     <div className="pt-2">
-                      <h4 className="font-medium text-gray-700">
-                        Required Documents
-                      </h4>
+                      <h4 className="font-medium text-gray-700">Documents</h4>
                       <div className="mt-1 grid grid-cols-1 gap-2 md:grid-cols-2">
                         <p>
                           Driver's License:{" "}
@@ -1547,22 +1545,10 @@ const JobApplicationForm = () => {
                             : "Not uploaded"}
                         </p>
                         <p>
-                          Vehicle Registration:{" "}
-                          {registrationUpload.uploadedFiles.length > 0
-                            ? "Uploaded"
-                            : "Not provided"}
-                        </p>
-                        <p>
                           Second Form of ID:{" "}
                           {secondIdUpload.uploadedFiles.length > 0
                             ? "Uploaded"
                             : "Not uploaded"}
-                        </p>
-                        <p>
-                          Food Handler's Card:{" "}
-                          {foodHandlerUpload.uploadedFiles.length > 0
-                            ? "Uploaded"
-                            : "Not provided"}
                         </p>
                         <p>
                           Vehicle Photo:{" "}
@@ -1581,6 +1567,18 @@ const JobApplicationForm = () => {
                           {cartDollyUpload.uploadedFiles.length > 0
                             ? "Uploaded"
                             : "Not uploaded"}
+                        </p>
+                        <p>
+                          Vehicle Registration:{" "}
+                          {registrationUpload.uploadedFiles.length > 0
+                            ? "Uploaded"
+                            : "Not provided"}
+                        </p>
+                        <p>
+                          Food Handler's Card:{" "}
+                          {foodHandlerUpload.uploadedFiles.length > 0
+                            ? "Uploaded"
+                            : "Not provided"}
                         </p>
                       </div>
                     </div>
