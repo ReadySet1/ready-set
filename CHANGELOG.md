@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.15.0](https://github.com/ReadySet1/ready-set/compare/v2.14.0...v2.15.0) (2026-12-01)
+
+
+### Added
+
+* **job-applications:** ask drivers for second ID, catering bags and cart/dolly photos ([2c333f9](https://github.com/ReadySet1/ready-set/commit/2c333f93fd257a889670923916a397be09810f24))
+* **job-applications:** require driver documents from verified uploads ([13cf7c7](https://github.com/ReadySet1/ready-set/commit/13cf7c774224238486865ee5601f60d063ec8470))
+
+
+### Fixed
+
+* **file-uploads:** keep the not-found response uniform for signed-in callers ([a95b724](https://github.com/ReadySet1/ready-set/commit/a95b72453f716b3b36a21c1df3eef3e918e326a0))
+* **file-uploads:** match real temp upload paths and keep delivery evidence staff-only ([2b2c9a5](https://github.com/ReadySet1/ready-set/commit/2b2c9a5f9e8b94b09ada6961646c66d2a39f3eec))
+* **file-uploads:** require authorization to delete files ([7c6f972](https://github.com/ReadySet1/ready-set/commit/7c6f9729bbe53bcc28e5c7fafbcf3e2219f7767c))
+* **file-uploads:** require authorization to delete files ([15bfc86](https://github.com/ReadySet1/ready-set/commit/15bfc862e193810ee966603a81ec659059d82f39))
+* **job-applications:** drop HIPAA upload and Optional label from Food Handler ([9fb3509](https://github.com/ReadySet1/ready-set/commit/9fb3509e207bacc8f7707531da200b3b0484415c))
+* **job-applications:** drop HIPAA upload and Optional label from Food Handler. ([da9cb62](https://github.com/ReadySet1/ready-set/commit/da9cb62d65ff32972a52b932fa2ba3dd7ce1e021))
+* **job-applications:** move optional driver documents to the end of the apply form ([4889920](https://github.com/ReadySet1/ready-set/commit/48899205ee9410ed8dc1cb83ca7fbd065b91ca1f))
+* **job-applications:** move optional driver documents to the end of the apply form ([5960b83](https://github.com/ReadySet1/ready-set/commit/5960b8384010834c0201fccddea5d55743e59276))
+* **job-applications:** raise application upload limit to 20 per session ([e09ed86](https://github.com/ReadySet1/ready-set/commit/e09ed86443e793fc2a8d3c8f4a98b7abe26e3b3f))
+* **monitoring:** drop chunk-load errors from email link scanners ([22a6e93](https://github.com/ReadySet1/ready-set/commit/22a6e9300a72374859b8c03b3bf16ec8ed5cc059))
+* **monitoring:** drop chunk-load errors from email link scanners ([13d5c2d](https://github.com/ReadySet1/ready-set/commit/13d5c2d1d4ac8f68daae4b7bb62ec3d64adb68e1))
+* pin blog list dates to UTC to stop React hydration error 418 ([0543ef2](https://github.com/ReadySet1/ready-set/commit/0543ef24da60c1784f624af278b727cd9027eb46))
+* pin blog list dates to UTC to stop React hydration error 418 ([fc3c86a](https://github.com/ReadySet1/ready-set/commit/fc3c86afa3a5a0ba369507f95428e17ce5cba150))
+
+
+### Changed
+
+* **file-uploads:** remove unused update-entity route ([dfc2364](https://github.com/ReadySet1/ready-set/commit/dfc23641c0f93ad14450d73526cdf5dc0cf4b74b))
+* **file-uploads:** remove unused update-entity route ([b6bb1c1](https://github.com/ReadySet1/ready-set/commit/b6bb1c15532df9d71d2297cd8563c0a18a6fccf7))
+* **orders:** link temporary uploads directly from order actions ([b09ff90](https://github.com/ReadySet1/ready-set/commit/b09ff9003e121653d216bd7e32c62a803be0616e))
+* **orders:** link temporary uploads directly from order actions ([1988ee1](https://github.com/ReadySet1/ready-set/commit/1988ee1a53dd9d229afabcb6d5d038926352203d))
+* **orders:** report an unexpected temporary id to Sentry ([7bcc9f2](https://github.com/ReadySet1/ready-set/commit/7bcc9f210a2641930425fc9edbd361e78ba5c741))
+
 ## [2.14.0](https://github.com/ReadySet1/ready-set/compare/v2.13.0...v2.14.0) (2026-11-20)
 
 
