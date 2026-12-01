@@ -20,8 +20,10 @@ import {
   expect,
   type Locator,
   type Page,
+  type Response,
   type Route,
 } from '@playwright/test';
+import { orderTimezone, type OrderTimezoneSource } from '../src/lib/utils/address-timezone';
 
 const editOrderButton = (page: Page): Locator =>
   page.getByRole('button', { name: 'Edit Order' });
@@ -59,15 +61,37 @@ async function firstOrderOnTab(
   return orders[0]?.orderNumber ?? null;
 }
 
-/** Open the first order on the tab's detail page; returns its order number. */
-async function openFirstOrder(page: Page, tab: keyof typeof STATUS_TABS): Promise<string> {
+/**
+ * Open the first order on the tab's detail page. Returns its order number and
+ * the order payload the detail page loaded (the same object the edit dialog
+ * receives), read from the last successful GET /api/orders/:order_number.
+ */
+async function openFirstOrder(
+  page: Page,
+  tab: keyof typeof STATUS_TABS
+): Promise<{ orderNumber: string; order: OrderTimezoneSource }> {
   const orderNumber = await firstOrderOnTab(page, tab);
   test.skip(!orderNumber, `No "${STATUS_TABS[tab].label}" catering orders on this database`);
   if (!orderNumber) throw new Error('unreachable: test skipped above');
 
+  // A listener rather than waitForResponse: waitForOrderDetail may reload.
+  const detail: { response?: Response } = {};
+  const onResponse = (res: Response) => {
+    const path = decodeURIComponent(new URL(res.url()).pathname);
+    if (res.request().method() === 'GET' && res.ok() && path === `/api/orders/${orderNumber}`) {
+      detail.response = res;
+    }
+  };
+  page.on('response', onResponse);
+
   await page.getByRole('link', { name: orderNumber, exact: true }).click();
   await waitForOrderDetail(page);
-  return orderNumber;
+  page.off('response', onResponse);
+
+  if (!detail.response) {
+    throw new Error(`No successful GET /api/orders/${orderNumber} was observed`);
+  }
+  return { orderNumber, order: (await detail.response.json()) as OrderTimezoneSource };
 }
 
 /**
@@ -86,13 +110,15 @@ async function waitForOrderDetail(page: Page): Promise<void> {
 }
 
 /** Open an editable (pending/confirmed) order and its edit dialog. */
-async function openEditDialog(page: Page): Promise<{ dialog: Locator; orderNumber: string }> {
-  const orderNumber = await openFirstOrder(page, 'new');
+async function openEditDialog(
+  page: Page
+): Promise<{ dialog: Locator; orderNumber: string; order: OrderTimezoneSource }> {
+  const { orderNumber, order } = await openFirstOrder(page, 'new');
 
   await editOrderButton(page).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible({ timeout: 10000 });
-  return { dialog, orderNumber };
+  return { dialog, orderNumber, order };
 }
 
 /**
@@ -127,10 +153,19 @@ async function stubOrderPatch(
   return { bodies };
 }
 
-/** Local-time yyyy-MM-dd, matching react-day-picker's data-day attribute. */
-function isoDay(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+/**
+ * Today's calendar day (yyyy-MM-dd, the format of react-day-picker's data-day
+ * attribute) in the given IANA zone. The edit dialog disables days before
+ * "today" in the order's pickup zone, not in the browser's or the runner's:
+ * on a UTC runner those differ from 00:00 UTC until midnight in that zone.
+ */
+function todayInZone(timeZone: string): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
 }
 
 test.describe('Edit Order Flow', () => {
@@ -240,7 +275,7 @@ test.describe('Edit Order Flow', () => {
     });
 
     test('should block selection of past dates', async ({ page }) => {
-      const { dialog } = await openEditDialog(page);
+      const { dialog, order } = await openEditDialog(page);
 
       await pickupDateTrigger(dialog).click();
 
@@ -255,7 +290,8 @@ test.describe('Edit Order Flow', () => {
       );
       expect(days.length).toBeGreaterThan(0);
 
-      const today = isoDay(new Date());
+      // Same zone resolution as the dialog: orderTimezone(order).
+      const today = todayInZone(orderTimezone(order));
       const enabledPastDays = days.filter((d) => d.day < today && !d.disabled).map((d) => d.day);
       expect(enabledPastDays).toEqual([]);
     });

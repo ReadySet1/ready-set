@@ -32,3 +32,10 @@ describe('removed handlers on routes that still exist', () => {
     expect(route).not.toHaveProperty('GET');
   });
 });
+
+describe('removed routes with no remaining server callers', () => {
+  it('PUT /api/file-uploads/update-entity is gone', () => {
+    const route = 'src/app/api/file-uploads/update-entity/route.ts';
+    expect(existsSync(path.join(process.cwd(), route))).toBe(false);
+  });
+});

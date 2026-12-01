@@ -20,11 +20,11 @@ export interface FormData {
   driversLicense: File | null;
   insurance: File | null;
   vehicleRegistration: File | null;
+  secondId?: File | null;
   foodHandler?: File | null;
-  hipaa?: File | null;
-  driverPhoto?: File | null;
   carPhoto?: File | null;
-  equipmentPhoto?: File | null;
+  cateringBags?: File | null;
+  cartDolly?: File | null;
 }
 
 export interface SubmissionData {
@@ -48,7 +48,6 @@ export interface SubmissionData {
   insuranceFileId: string | null;
   vehicleRegFileId: string | null;
   foodHandlerFileId: string | null;
-  hipaaFileId: string | null;
   driverPhotoFileId: string | null;
   carPhotoFileId: string | null;
   equipmentPhotoFileId: string | null;
