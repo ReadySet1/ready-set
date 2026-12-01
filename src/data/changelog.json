@@ -3,6 +3,34 @@
   "subtitle": "Product updates, in plain language",
   "entries": [
     {
+      "version": "2.15.0",
+      "date": "2026-12-01",
+      "title": "Release 2.15.0",
+      "summary": "",
+      "changes": [
+        {
+          "text": "The driver application now lists optional documents last, and the review step shows them in the same order.",
+          "type": "improved"
+        },
+        {
+          "text": "The driver application no longer asks for a HIPAA certification.",
+          "type": "improved"
+        },
+        {
+          "text": "Job applicants can now upload up to 20 files per application, so replacing a document no longer blocks the form.",
+          "type": "fixed"
+        },
+        {
+          "text": "Driver applications now ask for a second form of ID and photos of your catering bags and cart/dolly; vehicle registration is optional.",
+          "type": "improved"
+        }
+      ],
+      "link": {
+        "label": "Technical details",
+        "url": "https://github.com/ReadySet1/ready-set/releases/tag/v2.15.0"
+      }
+    },
+    {
       "version": "2.14.0",
       "date": "2026-11-20",
       "title": "Clearer driver application emails and an admin sign-in fix",
