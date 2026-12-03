@@ -5,6 +5,7 @@ import { deletePODImage } from '@/utils/supabase/storage';
 import * as Sentry from '@sentry/nextjs';
 import { handleStagePhotoUpload } from './stage-photo-upload';
 import { DELIVERY_PHOTO_CATEGORY, POD_MAX_PHOTOS } from '@/lib/driver/stage-photos';
+import { canReadOrder } from '@/lib/orders/order-read-access';
 
 /**
  * POST - Upload a Proof of Delivery photo for an order (one per request, up
@@ -48,25 +49,36 @@ export async function GET(
 
     // Find the order and its POD photos
     let photos: Array<{ id: string; fileUrl: string; uploadedAt: Date }> = [];
+    let orderUserId: string | null = null;
+    let assignedDriverIds: Array<string | null> = [];
 
-    // Try catering request first
-    const cateringRequest = await prisma.cateringRequest.findFirst({
-      where: {
-        orderNumber: { equals: orderNumber, mode: 'insensitive' },
-        deletedAt: null,
-      },
-      include: {
-        fileUploads: {
-          where: { category: DELIVERY_PHOTO_CATEGORY },
-          orderBy: { uploadedAt: 'asc' },
-          take: POD_MAX_PHOTOS,
+    // Try catering request first; the caller's role is read in parallel
+    const [callerProfile, cateringRequest] = await Promise.all([
+      prisma.profile.findFirst({
+        where: { id: user.id, deletedAt: null },
+        select: { type: true },
+      }),
+      prisma.cateringRequest.findFirst({
+        where: {
+          orderNumber: { equals: orderNumber, mode: 'insensitive' },
+          deletedAt: null,
         },
-      },
-    });
+        include: {
+          fileUploads: {
+            where: { category: DELIVERY_PHOTO_CATEGORY },
+            orderBy: { uploadedAt: 'asc' },
+            take: POD_MAX_PHOTOS,
+          },
+          dispatches: { select: { driverId: true } },
+        },
+      }),
+    ]);
 
     let orderFound = !!cateringRequest;
     if (cateringRequest) {
       photos = cateringRequest.fileUploads;
+      orderUserId = cateringRequest.userId;
+      assignedDriverIds = cateringRequest.dispatches.map((d) => d.driverId);
     } else {
       // Try on-demand order
       const onDemandOrder = await prisma.onDemand.findFirst({
@@ -80,16 +92,29 @@ export async function GET(
             orderBy: { uploadedAt: 'asc' },
             take: POD_MAX_PHOTOS,
           },
+          dispatches: { select: { driverId: true } },
         },
       });
 
       if (onDemandOrder) {
         orderFound = true;
         photos = onDemandOrder.fileUploads;
+        orderUserId = onDemandOrder.userId;
+        assignedDriverIds = onDemandOrder.dispatches.map((d) => d.driverId);
       }
     }
 
-    if (!orderFound) {
+    // Staff, owner or assigned driver only; anyone else gets the same 404 as
+    // a missing order so order numbers can't be probed.
+    if (
+      !orderFound ||
+      !canReadOrder({
+        callerId: user.id,
+        callerType: callerProfile?.type,
+        orderUserId,
+        assignedDriverIds,
+      })
+    ) {
       return NextResponse.json(
         { success: false, error: 'Order not found' },
         { status: 404 }
