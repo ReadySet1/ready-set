@@ -35,6 +35,7 @@ import {
 } from '@/lib/services/partnerWebhookService';
 import { runAfterResponse } from '@/lib/api/after-response';
 import { settle, unwrap } from '@/utils/settle';
+import { canReadOrder } from '@/lib/orders/order-read-access';
 import {
   resolveOpenShiftIdForDriver,
   resolveOpenShiftIdForUser,
@@ -207,6 +208,17 @@ export async function GET(
 
     let order: Order | null = null;
 
+    // Caller role for the read check below, fetched alongside the order.
+    const callerProfileLookup = settle(
+      (async () =>
+        supabase
+          .from('profiles')
+          .select('type')
+          .eq('id', user.id)
+          .is('deletedAt', null)
+          .single())()
+    );
+
     // Try to find catering request using case-insensitive search and check soft delete
     const cateringRequest = await prisma.cateringRequest.findFirst({
       where: { 
@@ -236,8 +248,12 @@ export async function GET(
       },
     });
 
+    // Read from the Prisma results: the hand-written Order type omits dispatches.
+    let assignedDriverIds: Array<string | undefined> = [];
+
     if (cateringRequest) {
       order = { ...cateringRequest, order_type: "catering" };
+      assignedDriverIds = cateringRequest.dispatches.map((d) => d.driver?.id);
     } else {
       // If not found, try to find on-demand order using case-insensitive search and check soft delete
       const onDemandOrder = await prisma.onDemand.findFirst({
@@ -272,10 +288,24 @@ export async function GET(
 
       if (onDemandOrder) {
         order = { ...onDemandOrder, order_type: "on_demand" };
+        assignedDriverIds = onDemandOrder.dispatches.map((d) => d.driver?.id);
       }
     }
 
     if (order) {
+      // Staff, owner or assigned driver only. Others get the same 404 as a
+      // missing order so order numbers can't be probed.
+      const { data: callerProfile } = unwrap(await callerProfileLookup);
+      const mayRead = canReadOrder({
+        callerId: user.id,
+        callerType: callerProfile?.type,
+        orderUserId: order.userId,
+        assignedDriverIds,
+      });
+      if (!mayRead) {
+        return NextResponse.json({ message: "Order not found" }, { status: 404 });
+      }
+
       const serializedOrder = serializeOrder(order);
 
       // Enrich with delivery stage timestamps from the Delivery tracking model

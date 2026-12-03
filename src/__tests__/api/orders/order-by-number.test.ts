@@ -77,14 +77,15 @@ describe('/api/orders/[order_number] - Get and Update Order', () => {
   // Configures the `profiles` lookup the PATCH route performs for
   // driver-status updates and full field edits.
   const mockProfileType = (type: string) => {
+    // Chainable so both the GET (select/eq/is/single) and PATCH
+    // (select/eq/single) lookups resolve.
     mockSupabaseClient.from.mockReturnValue({
-      select: jest.fn().mockReturnValue({
-        eq: jest.fn().mockReturnValue({
-          single: jest.fn().mockResolvedValue({
-            data: { type },
-            error: null,
-          }),
-        }),
+      select: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockReturnThis(),
+      is: jest.fn().mockReturnThis(),
+      single: jest.fn().mockResolvedValue({
+        data: { type },
+        error: null,
       }),
     });
   };
@@ -100,6 +101,7 @@ describe('/api/orders/[order_number] - Get and Update Order', () => {
         mockSupabaseClient.auth.getUser.mockResolvedValue({
           data: { user: { id: 'user-123' } },
         });
+        mockProfileType('ADMIN'); // staff caller: these tests cover the read, not authorization
 
         const mockOrder = {
           id: 'order-1',
@@ -137,6 +139,7 @@ describe('/api/orders/[order_number] - Get and Update Order', () => {
         mockSupabaseClient.auth.getUser.mockResolvedValue({
           data: { user: { id: 'user-123' } },
         });
+        mockProfileType('ADMIN'); // staff caller: these tests cover the read, not authorization
         (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
           id: 'order-1',
           orderNumber: 'CATER-001',
@@ -179,6 +182,7 @@ describe('/api/orders/[order_number] - Get and Update Order', () => {
         mockSupabaseClient.auth.getUser.mockResolvedValue({
           data: { user: { id: 'user-123' } },
         });
+        mockProfileType('ADMIN'); // staff caller: these tests cover the read, not authorization
 
         (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue(null);
 
@@ -211,6 +215,7 @@ describe('/api/orders/[order_number] - Get and Update Order', () => {
         mockSupabaseClient.auth.getUser.mockResolvedValue({
           data: { user: { id: 'user-123' } },
         });
+        mockProfileType('ADMIN'); // staff caller: these tests cover the read, not authorization
 
         const mockOrder = {
           id: 'order-1',
@@ -239,6 +244,7 @@ describe('/api/orders/[order_number] - Get and Update Order', () => {
         mockSupabaseClient.auth.getUser.mockResolvedValue({
           data: { user: { id: 'user-123' } },
         });
+        mockProfileType('ADMIN'); // staff caller: these tests cover the read, not authorization
 
         const mockOrder = {
           id: 'order-1',

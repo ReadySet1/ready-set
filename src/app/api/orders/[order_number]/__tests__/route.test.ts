@@ -549,6 +549,150 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
     });
   });
 
+  describe('GET authorization', () => {
+    // Same caller mock as the IDOR block: auth user id + profiles.type.
+    const mockCaller = (userId: string, type: string) => {
+      mockedCreateClient.mockResolvedValue({
+        auth: {
+          getUser: jest.fn().mockResolvedValue({
+            data: { user: { id: userId } },
+            error: null,
+          }),
+        },
+        from: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnThis(),
+          eq: jest.fn().mockReturnThis(),
+          is: jest.fn().mockReturnThis(),
+          single: jest.fn().mockResolvedValue({
+            data: { type },
+            error: null,
+          }),
+        }),
+      } as any);
+    };
+
+    const getOrder = async (orderNumber = 'CAT-001') => {
+      const { GET } = await importRoute();
+      return GET(
+        new NextRequest(`http://localhost:3000/api/orders/${orderNumber}`, { method: 'GET' }),
+        { params: Promise.resolve({ order_number: orderNumber }) },
+      );
+    };
+
+    // Owned by 'client-owner', assigned to 'driver-456' (createMockOrder dispatch).
+    beforeEach(() => {
+      setupMocks({ userId: 'client-owner' });
+      (mockedPrisma.delivery.findFirst as jest.Mock).mockResolvedValue(null);
+    });
+
+    const expectHiddenOrder = async (response: Response) => {
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ message: 'Order not found' });
+      expect(mockedPrisma.delivery.findFirst).not.toHaveBeenCalled();
+    };
+
+    it('returns 404 without order data to a client who does not own the catering order', async () => {
+      mockCaller('other-client', 'CLIENT');
+      await expectHiddenOrder(await getOrder());
+    });
+
+    it('returns 404 without order data to a client who does not own the on-demand order', async () => {
+      (mockedPrisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue(null);
+      (mockedPrisma.onDemand.findFirst as jest.Mock).mockResolvedValue(
+        createMockOrder({ orderNumber: 'OD-001', userId: 'client-owner' }),
+      );
+      mockCaller('other-client', 'CLIENT');
+      await expectHiddenOrder(await getOrder('OD-001'));
+    });
+
+    it('returns 404 to a driver with no dispatch on the order', async () => {
+      mockCaller('driver-999', 'DRIVER');
+      await expectHiddenOrder(await getOrder());
+    });
+
+    it('returns 200 to the order owner', async () => {
+      mockCaller('client-owner', 'CLIENT');
+      const response = await getOrder();
+      expect(response.status).toBe(200);
+      expect((await response.json()).orderNumber).toBe('CAT-001');
+    });
+
+    it('returns 200 to the assigned driver', async () => {
+      mockCaller('driver-456', 'DRIVER');
+      const response = await getOrder();
+      expect(response.status).toBe(200);
+      expect((await response.json()).orderNumber).toBe('CAT-001');
+    });
+
+    it('returns 200 to the driver assigned to an on-demand order', async () => {
+      (mockedPrisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue(null);
+      (mockedPrisma.onDemand.findFirst as jest.Mock).mockResolvedValue(
+        createMockOrder({ orderNumber: 'OD-001', userId: 'client-owner' }),
+      );
+      mockCaller('driver-456', 'DRIVER');
+      const response = await getOrder('OD-001');
+      expect(response.status).toBe(200);
+      const data = await response.json();
+      expect(data.orderNumber).toBe('OD-001');
+      expect(data.order_type).toBe('on_demand');
+    });
+
+    it.each(['ADMIN', 'HELPDESK'])('returns 200 to %s staff', async (role) => {
+      mockCaller('staff-user', role);
+      const response = await getOrder();
+      expect(response.status).toBe(200);
+      expect((await response.json()).orderNumber).toBe('CAT-001');
+    });
+
+    it('returns 401 without a session', async () => {
+      mockedCreateClient.mockResolvedValue({
+        auth: {
+          getUser: jest.fn().mockResolvedValue({ data: { user: null }, error: null }),
+        },
+        from: jest.fn(),
+      } as any);
+      const response = await getOrder();
+      expect(response.status).toBe(401);
+    });
+
+    it('returns 404 for an order that does not exist', async () => {
+      (mockedPrisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue(null);
+      (mockedPrisma.onDemand.findFirst as jest.Mock).mockResolvedValue(null);
+      mockCaller('staff-user', 'ADMIN');
+      const response = await getOrder('NONEXISTENT');
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ message: 'Order not found' });
+    });
+
+    it('returns 404 to a soft-deleted staff profile that neither owns nor drives the order', async () => {
+      // The ADMIN profile is soft-deleted: a lookup filtering deletedAt finds no row.
+      let filtersDeleted = false;
+      const profileQuery = {
+        select: jest.fn().mockReturnThis(),
+        eq: jest.fn().mockReturnThis(),
+        is: jest.fn((column: string, value: unknown) => {
+          if (column === 'deletedAt' && value === null) filtersDeleted = true;
+          return profileQuery;
+        }),
+        single: jest.fn(async () =>
+          filtersDeleted
+            ? { data: null, error: { code: 'PGRST116', message: 'No rows found' } }
+            : { data: { type: 'ADMIN' }, error: null },
+        ),
+      };
+      mockedCreateClient.mockResolvedValue({
+        auth: {
+          getUser: jest.fn().mockResolvedValue({
+            data: { user: { id: 'deleted-staff' } },
+            error: null,
+          }),
+        },
+        from: jest.fn().mockReturnValue(profileQuery),
+      } as any);
+      await expectHiddenOrder(await getOrder());
+    });
+  });
+
   describe('Edge cases', () => {
     it('should handle order without assigned driver', async () => {
       setupMocks({ dispatches: [] });
