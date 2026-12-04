@@ -1,7 +1,7 @@
 // src/components/auth/SessionTimeoutWarning.tsx
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useUser } from "@/contexts/UserContext";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,6 +21,10 @@ interface SessionTimeoutWarningProps {
   onLogout?: () => Promise<void>;
 }
 
+// Stable handlers so the Dialog does not receive new functions every render.
+const ignoreOpenChange = () => {};
+const preventOutsideDismiss = (e: Event) => e.preventDefault();
+
 export function SessionTimeoutWarning({
   warningTime = 5,
   onExtend,
@@ -31,18 +35,41 @@ export function SessionTimeoutWarning({
   const [timeRemaining, setTimeRemaining] = useState(0);
   const [isExtending, setIsExtending] = useState(false);
 
+  // `logout` from UserContext is recreated on every provider render and sets
+  // provider state synchronously. Reading it through a ref keeps handleLogout
+  // stable, so the expiry effects below do not re-run (and log out again) on
+  // every provider render.
+  const logoutHandlersRef = useRef({ onLogout, logout });
+  useEffect(() => {
+    logoutHandlersRef.current = { onLogout, logout };
+  });
+
+  // The sessionExpiresAt value we already auto-logged-out for.
+  const autoLogoutFiredForRef = useRef<number | null>(null);
+
   const handleLogout = useCallback(async () => {
     try {
-      if (onLogout) {
-        await onLogout();
+      const handlers = logoutHandlersRef.current;
+      if (handlers.onLogout) {
+        await handlers.onLogout();
       } else {
-        await logout();
+        await handlers.logout();
       }
       setIsVisible(false);
     } catch (error) {
       console.error("Failed to logout:", error);
     }
-  }, [onLogout, logout]);
+  }, []);
+
+  // Automatic logout at expiry: at most once per sessionExpiresAt value.
+  const autoLogout = useCallback(
+    (expiresAt: number) => {
+      if (autoLogoutFiredForRef.current === expiresAt) return;
+      autoLogoutFiredForRef.current = expiresAt;
+      handleLogout();
+    },
+    [handleLogout],
+  );
 
   useEffect(() => {
     if (!authState.sessionExpiresAt || !authState.user) return;
@@ -58,7 +85,7 @@ export function SessionTimeoutWarning({
         setTimeRemaining(Math.ceil(timeUntilExpiry / 1000));
       } else if (timeUntilExpiry <= 0) {
         // Session expired, trigger logout
-        handleLogout();
+        autoLogout(expiresAt);
       } else {
         setIsVisible(false);
       }
@@ -71,24 +98,31 @@ export function SessionTimeoutWarning({
     const interval = setInterval(checkSession, 1000);
 
     return () => clearInterval(interval);
-  }, [authState.sessionExpiresAt, authState.user, warningTime, handleLogout]);
+  }, [authState.sessionExpiresAt, authState.user, warningTime, autoLogout]);
 
   useEffect(() => {
     if (!isVisible || timeRemaining <= 0) return;
 
     const countdown = setInterval(() => {
-      setTimeRemaining((prev) => {
-        if (prev <= 1) {
-          // Time's up, trigger logout
-          handleLogout();
-          return 0;
-        }
-        return prev - 1;
-      });
+      setTimeRemaining((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
 
     return () => clearInterval(countdown);
-  }, [isVisible, timeRemaining, handleLogout]);
+  }, [isVisible, timeRemaining]);
+
+  // Time's up while the warning is showing: trigger logout. Done in an effect
+  // rather than inside the state updater above, which must stay side-effect free.
+  useEffect(() => {
+    if (!isVisible || timeRemaining > 0) return;
+    if (!authState.sessionExpiresAt || !authState.user) return;
+    autoLogout(authState.sessionExpiresAt);
+  }, [
+    isVisible,
+    timeRemaining,
+    authState.sessionExpiresAt,
+    authState.user,
+    autoLogout,
+  ]);
 
   const handleExtend = async () => {
     setIsExtending(true);
@@ -120,10 +154,10 @@ export function SessionTimeoutWarning({
   if (!isVisible) return null;
 
   return (
-    <Dialog open={isVisible} onOpenChange={() => {}}>
+    <Dialog open={isVisible} onOpenChange={ignoreOpenChange}>
       <DialogContent
         className="sm:max-w-md"
-        onPointerDownOutside={(e) => e.preventDefault()}
+        onPointerDownOutside={preventOutsideDismiss}
       >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
