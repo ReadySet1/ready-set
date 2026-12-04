@@ -153,7 +153,6 @@ export const CreateOnDemandOrderForm: React.FC<CreateOnDemandOrderFormProps> = (
     progresses,
     isUploading,
     tempEntityId,
-    updateEntityId,
     deleteFile,
   } = useUploadFile({
     bucketName: "fileUploader",
@@ -304,10 +303,6 @@ export const CreateOnDemandOrderForm: React.FC<CreateOnDemandOrderFormProps> = (
         return;
       }
 
-      if (result.success && result.orderId && uploadedFiles.length > 0) {
-        await updateEntityId(result.orderId);
-      }
-
       router.push("/admin/on-demand-orders");
     } catch (err) {
       console.error("Form submission error:", err);
@@ -389,10 +384,6 @@ export const CreateOnDemandOrderForm: React.FC<CreateOnDemandOrderFormProps> = (
       );
 
       if (result.success) {
-        if (uploadedFiles.length > 0 && result.orderId) {
-          await updateEntityId(result.orderId);
-        }
-
         alert("Order created successfully!");
         if (result.orderNumber) {
           router.push(

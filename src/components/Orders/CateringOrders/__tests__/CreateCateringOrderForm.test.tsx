@@ -338,7 +338,6 @@ jest.mock("@/hooks/use-upload-file", () => ({
     progresses: {},
     isUploading: false,
     tempEntityId: "temp-123",
-    updateEntityId: jest.fn(),
     deleteFile: jest.fn(),
   }),
 }));

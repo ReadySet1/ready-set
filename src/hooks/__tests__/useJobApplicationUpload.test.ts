@@ -234,62 +234,6 @@ describe('useJobApplicationUpload', () => {
     });
   });
 
-  describe('updateEntityId', () => {
-    it('should PUT to update entity ID and update local state', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({}),
-      });
-
-      const { result } = renderHook(() =>
-        useJobApplicationUpload({
-          entityId: 'old-entity',
-          entityType: 'job_application',
-          defaultUploadedFiles: [mockUploadedFile],
-        })
-      );
-
-      let success: boolean;
-      await act(async () => {
-        success = (await result.current.updateEntityId('new-entity')) as boolean;
-      });
-
-      expect(success!).toBe(true);
-      expect(result.current.entityId).toBe('new-entity');
-      expect(result.current.uploadedFiles[0].entityId).toBe('new-entity');
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/api/file-uploads/update-entity',
-        expect.objectContaining({
-          method: 'PUT',
-          body: JSON.stringify({
-            oldEntityId: 'old-entity',
-            newEntityId: 'new-entity',
-            entityType: 'job_application',
-          }),
-        })
-      );
-    });
-
-    it('should return false when update fails', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: false,
-        json: async () => ({ error: 'Update failed' }),
-      });
-
-      const { result } = renderHook(() =>
-        useJobApplicationUpload({ entityId: 'old-entity' })
-      );
-
-      let success: boolean;
-      await act(async () => {
-        success = (await result.current.updateEntityId('new-entity')) as boolean;
-      });
-
-      expect(success!).toBe(false);
-    });
-  });
-
   describe('deleteFile', () => {
     it('should DELETE file and update local state', async () => {
       mockFetch.mockResolvedValueOnce({

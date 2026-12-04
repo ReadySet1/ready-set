@@ -47,7 +47,7 @@ export function useJobApplicationUpload({
     useState<UploadedFile[]>(defaultUploadedFiles);
   const [isUploading, setIsUploading] = useState(false);
   const [progresses, setProgresses] = useState<Record<string, number>>({});
-  const [entityId, setEntityId] = useState<string>(initialEntityId || "");
+  const [entityId] = useState<string>(initialEntityId || "");
 
   // Initialize Supabase client if not already initialized
   const initSupabase = useCallback(async () => {
@@ -188,47 +188,6 @@ export function useJobApplicationUpload({
     [bucketName, category, entityId, entityType, progresses, userId, uploadedFiles.length, maxFileCount, uploadToken]
   );
 
-  // Update the entity ID for all uploaded files
-  const updateEntityId = useCallback(
-    async (newEntityId: string) => {
-      try {
-        
-        // Make an API call to update the entity IDs
-        const response = await fetch("/api/file-uploads/update-entity", {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            oldEntityId: entityId,
-            newEntityId,
-            entityType,
-          }),
-        });
-
-        if (!response.ok) {
-          const errorData = await response.json();
-          throw new Error(errorData.error || "Failed to update entity ID");
-        }
-
-        // Update local state
-        setUploadedFiles((prev) =>
-          prev.map((file) => ({
-            ...file,
-            entityId: newEntityId,
-          })),
-        );
-
-        setEntityId(newEntityId);
-        return true;
-      } catch (error) {
-        console.error("Error updating entity ID:", error);
-        return false;
-      }
-    },
-    [entityId, entityType],
-  );
-
   // Delete a file
   const deleteFile = useCallback(
     async (fileKey: string) => {
@@ -268,7 +227,6 @@ export function useJobApplicationUpload({
     progresses,
     entityId,
     onUpload,
-    updateEntityId,
     deleteFile,
     setUploadedFiles,
   };
