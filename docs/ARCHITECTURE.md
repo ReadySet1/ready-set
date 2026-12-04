@@ -136,6 +136,14 @@ Status enums are domain-specific (`CateringStatus`, `OnDemandStatus`) but conver
 
 API surface: 15 routes under `/api/orders/*`, `/api/dispatch/*`, `/api/on-demand/*`, `/api/catering-requests`. Server actions cover form submissions (`src/app/actions/`).
 
+**Order detail** (`GET /api/orders/[order_number]`) authenticates through `withAuth()` (`src/lib/auth-middleware.ts`): an `Authorization: Bearer <access token>` header is tried first, the Supabase cookie session is the fallback. Responses:
+
+| Case | Status | Body |
+| ---- | ------ | ---- |
+| No valid Bearer token or cookie session | 401 | `{ "error": "Authentication required" }` |
+| Authenticated, but no `profiles.type` for the user | 403 | `{ "error": "User role not found" }` (no order lookup runs) |
+| Not staff, not the owner, not an assigned driver (`canReadOrder()`, `src/lib/orders/order-read-access.ts`) | 404 | `{ "message": "Order not found" }`, same as a missing order so order numbers can't be probed |
+
 ### 4.3 Driver Tracking & Realtime
 
 This is the busiest domain and the one most actively under refactor. **If you are touching anything here, read this section in full before changing code.**

@@ -36,6 +36,7 @@ import {
 import { runAfterResponse } from '@/lib/api/after-response';
 import { settle, unwrap } from '@/utils/settle';
 import { canReadOrder } from '@/lib/orders/order-read-access';
+import { withAuth } from '@/lib/auth-middleware';
 import {
   resolveOpenShiftIdForDriver,
   resolveOpenShiftIdForUser,
@@ -188,36 +189,21 @@ export async function GET(
   try {
     // Await params before accessing its properties
     const resolvedParams = await params;
-        
-    // Initialize Supabase client
-    const supabase = await createClient();
-    
-    // Get user session from Supabase
-    const { data: { user } } = await supabase.auth.getUser();
 
-    // Check if user is authenticated
-    if (!user || !user.id) {
-      console.error("Unauthorized access attempt to order API");
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    // Bearer token first (native wrapper apps), cookie session as fallback.
+    // withAuth also resolves the caller's role: 401 without a session, 403
+    // when the user has no profile role.
+    const auth = await withAuth(request);
+    if (!auth.success) {
+      return auth.response!;
     }
+    const { user } = auth.context;
 
-        
     // Extract order_number from params and decode it properly
     const { order_number: encodedOrderNumber } = resolvedParams;
     const order_number = decodeURIComponent(encodedOrderNumber);
 
     let order: Order | null = null;
-
-    // Caller role for the read check below, fetched alongside the order.
-    const callerProfileLookup = settle(
-      (async () =>
-        supabase
-          .from('profiles')
-          .select('type')
-          .eq('id', user.id)
-          .is('deletedAt', null)
-          .single())()
-    );
 
     // Try to find catering request using case-insensitive search and check soft delete
     const cateringRequest = await prisma.cateringRequest.findFirst({
@@ -295,10 +281,9 @@ export async function GET(
     if (order) {
       // Staff, owner or assigned driver only. Others get the same 404 as a
       // missing order so order numbers can't be probed.
-      const { data: callerProfile } = unwrap(await callerProfileLookup);
       const mayRead = canReadOrder({
         callerId: user.id,
-        callerType: callerProfile?.type,
+        callerType: user.type,
         orderUserId: order.userId,
         assignedDriverIds,
       });

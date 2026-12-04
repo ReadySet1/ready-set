@@ -3,6 +3,7 @@
 import { GET, PATCH } from '@/app/api/orders/[order_number]/route';
 import { prisma } from '@/utils/prismaDB';
 import { createClient } from '@/utils/supabase/server';
+import { getUserRole } from '@/lib/auth';
 import {
   createGetRequest,
   createPatchRequest,
@@ -66,6 +67,11 @@ jest.mock('@/services/notifications/delivery-status', () => ({
   sendDispatchStatusNotification: jest.fn().mockResolvedValue(undefined),
 }));
 
+// GET authenticates through the real `withAuth()` middleware; only its role
+// lookup is mocked. PATCH resolves the role from `profiles` directly.
+jest.mock('@/lib/auth', () => ({ getUserRole: jest.fn() }));
+const mockGetUserRole = getUserRole as jest.Mock;
+
 describe('/api/orders/[order_number] - Get and Update Order', () => {
   const mockSupabaseClient = {
     auth: {
@@ -77,8 +83,7 @@ describe('/api/orders/[order_number] - Get and Update Order', () => {
   // Configures the `profiles` lookup the PATCH route performs for
   // driver-status updates and full field edits.
   const mockProfileType = (type: string) => {
-    // Chainable so both the GET (select/eq/is/single) and PATCH
-    // (select/eq/single) lookups resolve.
+    // Chainable so the PATCH (select/eq/single) lookup resolves.
     mockSupabaseClient.from.mockReturnValue({
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
@@ -101,7 +106,7 @@ describe('/api/orders/[order_number] - Get and Update Order', () => {
         mockSupabaseClient.auth.getUser.mockResolvedValue({
           data: { user: { id: 'user-123' } },
         });
-        mockProfileType('ADMIN'); // staff caller: these tests cover the read, not authorization
+        mockGetUserRole.mockResolvedValue('ADMIN'); // staff caller: these tests cover the read, not authorization
 
         const mockOrder = {
           id: 'order-1',
@@ -139,7 +144,7 @@ describe('/api/orders/[order_number] - Get and Update Order', () => {
         mockSupabaseClient.auth.getUser.mockResolvedValue({
           data: { user: { id: 'user-123' } },
         });
-        mockProfileType('ADMIN'); // staff caller: these tests cover the read, not authorization
+        mockGetUserRole.mockResolvedValue('ADMIN'); // staff caller: these tests cover the read, not authorization
         (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
           id: 'order-1',
           orderNumber: 'CATER-001',
@@ -182,7 +187,7 @@ describe('/api/orders/[order_number] - Get and Update Order', () => {
         mockSupabaseClient.auth.getUser.mockResolvedValue({
           data: { user: { id: 'user-123' } },
         });
-        mockProfileType('ADMIN'); // staff caller: these tests cover the read, not authorization
+        mockGetUserRole.mockResolvedValue('ADMIN'); // staff caller: these tests cover the read, not authorization
 
         (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue(null);
 
@@ -215,7 +220,7 @@ describe('/api/orders/[order_number] - Get and Update Order', () => {
         mockSupabaseClient.auth.getUser.mockResolvedValue({
           data: { user: { id: 'user-123' } },
         });
-        mockProfileType('ADMIN'); // staff caller: these tests cover the read, not authorization
+        mockGetUserRole.mockResolvedValue('ADMIN'); // staff caller: these tests cover the read, not authorization
 
         const mockOrder = {
           id: 'order-1',
@@ -244,7 +249,7 @@ describe('/api/orders/[order_number] - Get and Update Order', () => {
         mockSupabaseClient.auth.getUser.mockResolvedValue({
           data: { user: { id: 'user-123' } },
         });
-        mockProfileType('ADMIN'); // staff caller: these tests cover the read, not authorization
+        mockGetUserRole.mockResolvedValue('ADMIN'); // staff caller: these tests cover the read, not authorization
 
         const mockOrder = {
           id: 'order-1',
@@ -289,6 +294,8 @@ describe('/api/orders/[order_number] - Get and Update Order', () => {
         mockSupabaseClient.auth.getUser.mockResolvedValue({
           data: { user: { id: 'user-123' } },
         });
+        // withAuth answers 403 for a caller without a role, before any lookup.
+        mockGetUserRole.mockResolvedValue('ADMIN');
       });
 
       it('should return 404 when order is not found', async () => {
