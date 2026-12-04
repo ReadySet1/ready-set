@@ -684,6 +684,25 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
       expect(getUser).toHaveBeenCalledWith('wrapper-token');
     });
 
+    it('returns 401 for a rejected Bearer token even when a cookie session exists', async () => {
+      // withAuth reads the cookie only when no Authorization header is sent.
+      const getUser = jest.fn(async (token?: string) =>
+        token
+          ? { data: { user: null }, error: { message: 'invalid JWT' } }
+          : { data: { user: { id: 'client-owner' } }, error: null },
+      );
+      mockedCreateClient.mockResolvedValue({ auth: { getUser } } as any);
+      mockedGetUserRole.mockResolvedValue('CLIENT');
+
+      const response = await getOrder('CAT-001', { Authorization: 'Bearer expired-token' });
+
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ error: 'Authentication required' });
+      expect(getUser).toHaveBeenCalledTimes(1);
+      expect(getUser).toHaveBeenCalledWith('expired-token');
+      expect(mockedPrisma.cateringRequest.findFirst).not.toHaveBeenCalled();
+    });
+
     it('returns 403 before any order lookup when the caller has no role', async () => {
       // withAuth rejects an authenticated user whose profile role is missing.
       mockCaller('client-owner', null);

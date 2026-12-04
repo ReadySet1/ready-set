@@ -136,7 +136,7 @@ Status enums are domain-specific (`CateringStatus`, `OnDemandStatus`) but conver
 
 API surface: 15 routes under `/api/orders/*`, `/api/dispatch/*`, `/api/on-demand/*`, `/api/catering-requests`. Server actions cover form submissions (`src/app/actions/`).
 
-**Order detail** (`GET /api/orders/[order_number]`) authenticates through `withAuth()` (`src/lib/auth-middleware.ts`): an `Authorization: Bearer <access token>` header is tried first, the Supabase cookie session is the fallback. Responses:
+**Order detail** (`GET /api/orders/[order_number]`) authenticates through `withAuth()` (`src/lib/auth-middleware.ts`): an `Authorization: Bearer <access token>` header is used when present; the Supabase cookie session is used only when no `Authorization` header is sent (a rejected Bearer token gets 401 even with a valid cookie). Responses:
 
 | Case | Status | Body |
 | ---- | ------ | ---- |
