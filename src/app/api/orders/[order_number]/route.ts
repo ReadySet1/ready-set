@@ -190,9 +190,10 @@ export async function GET(
     // Await params before accessing its properties
     const resolvedParams = await params;
 
-    // Bearer token first (native wrapper apps), cookie session as fallback.
-    // withAuth also resolves the caller's role: 401 without a session, 403
-    // when the user has no profile role.
+    // Bearer token when an Authorization header is sent (native wrapper apps);
+    // the cookie session is used only when no header is sent, so a rejected
+    // token is a 401 with no cookie retry. withAuth also resolves the caller's
+    // role: 403 when the user has no profile role.
     const auth = await withAuth(request);
     if (!auth.success) {
       return auth.response!;

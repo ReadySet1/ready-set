@@ -83,14 +83,14 @@ describe('/api/orders/[order_number] - Get and Update Order', () => {
   // Configures the `profiles` lookup the PATCH route performs for
   // driver-status updates and full field edits.
   const mockProfileType = (type: string) => {
-    // Chainable so the PATCH (select/eq/single) lookup resolves.
     mockSupabaseClient.from.mockReturnValue({
-      select: jest.fn().mockReturnThis(),
-      eq: jest.fn().mockReturnThis(),
-      is: jest.fn().mockReturnThis(),
-      single: jest.fn().mockResolvedValue({
-        data: { type },
-        error: null,
+      select: jest.fn().mockReturnValue({
+        eq: jest.fn().mockReturnValue({
+          single: jest.fn().mockResolvedValue({
+            data: { type },
+            error: null,
+          }),
+        }),
       }),
     });
   };
