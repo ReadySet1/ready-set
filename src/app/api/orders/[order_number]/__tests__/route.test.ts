@@ -67,6 +67,11 @@ jest.mock('@/lib/services/status-history-location', () => {
 jest.mock('@/lib/logging/realtime-logger', () => ({
   realtimeLogger: { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() },
 }));
+// GET authenticates through the real `withAuth()` middleware, which resolves
+// the role via `getUserRole()`; only the role lookup is mocked so the
+// Bearer-first / cookie-fallback logic is exercised for real. PATCH does not
+// call getUserRole.
+jest.mock('@/lib/auth', () => ({ getUserRole: jest.fn() }));
 
 import { NextRequest } from 'next/server';
 
@@ -82,8 +87,10 @@ import {
 } from '@/lib/services/order-status-history';
 import { realtimeLogger } from '@/lib/logging/realtime-logger';
 import { resolveStatusHistoryLocation } from '@/lib/services/status-history-location';
+import { getUserRole } from '@/lib/auth';
 
 // Get mocked versions
+const mockedGetUserRole = jest.mocked(getUserRole);
 const mockedResolveLocation = jest.mocked(resolveStatusHistoryLocation);
 const mockedPrisma = jest.mocked(prisma);
 const mockedCreateClient = jest.mocked(createClient);
@@ -550,8 +557,9 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
   });
 
   describe('GET authorization', () => {
-    // Same caller mock as the IDOR block: auth user id + profiles.type.
-    const mockCaller = (userId: string, type: string) => {
+    // Cookie session: `getUser()` resolves the caller; withAuth reads the role
+    // through the mocked getUserRole.
+    const mockCaller = (userId: string, type: string | null) => {
       mockedCreateClient.mockResolvedValue({
         auth: {
           getUser: jest.fn().mockResolvedValue({
@@ -559,22 +567,14 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
             error: null,
           }),
         },
-        from: jest.fn().mockReturnValue({
-          select: jest.fn().mockReturnThis(),
-          eq: jest.fn().mockReturnThis(),
-          is: jest.fn().mockReturnThis(),
-          single: jest.fn().mockResolvedValue({
-            data: { type },
-            error: null,
-          }),
-        }),
       } as any);
+      mockedGetUserRole.mockResolvedValue(type);
     };
 
-    const getOrder = async (orderNumber = 'CAT-001') => {
+    const getOrder = async (orderNumber = 'CAT-001', headers?: Record<string, string>) => {
       const { GET } = await importRoute();
       return GET(
-        new NextRequest(`http://localhost:3000/api/orders/${orderNumber}`, { method: 'GET' }),
+        new NextRequest(`http://localhost:3000/api/orders/${orderNumber}`, { method: 'GET', headers }),
         { params: Promise.resolve({ order_number: orderNumber }) },
       );
     };
@@ -653,6 +653,8 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
       } as any);
       const response = await getOrder();
       expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ error: 'Authentication required' });
+      expect(mockedPrisma.cateringRequest.findFirst).not.toHaveBeenCalled();
     });
 
     it('returns 404 for an order that does not exist', async () => {
@@ -664,32 +666,50 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
       expect(await response.json()).toEqual({ message: 'Order not found' });
     });
 
-    it('returns 404 to a soft-deleted staff profile that neither owns nor drives the order', async () => {
-      // The ADMIN profile is soft-deleted: a lookup filtering deletedAt finds no row.
-      let filtersDeleted = false;
-      const profileQuery = {
-        select: jest.fn().mockReturnThis(),
-        eq: jest.fn().mockReturnThis(),
-        is: jest.fn((column: string, value: unknown) => {
-          if (column === 'deletedAt' && value === null) filtersDeleted = true;
-          return profileQuery;
-        }),
-        single: jest.fn(async () =>
-          filtersDeleted
-            ? { data: null, error: { code: 'PGRST116', message: 'No rows found' } }
-            : { data: { type: 'ADMIN' }, error: null },
-        ),
-      };
-      mockedCreateClient.mockResolvedValue({
-        auth: {
-          getUser: jest.fn().mockResolvedValue({
-            data: { user: { id: 'deleted-staff' } },
-            error: null,
-          }),
-        },
-        from: jest.fn().mockReturnValue(profileQuery),
-      } as any);
-      await expectHiddenOrder(await getOrder());
+    it('returns 200 to the owner with only a Bearer token (no cookie session)', async () => {
+      // Native wrapper apps send no cookie: a bare getUser() finds nothing and
+      // only getUser(<token>) resolves.
+      const getUser = jest.fn(async (token?: string) =>
+        token === 'wrapper-token'
+          ? { data: { user: { id: 'client-owner' } }, error: null }
+          : { data: { user: null }, error: { message: 'Auth session missing!' } },
+      );
+      mockedCreateClient.mockResolvedValue({ auth: { getUser } } as any);
+      mockedGetUserRole.mockResolvedValue('CLIENT');
+
+      const response = await getOrder('CAT-001', { Authorization: 'Bearer wrapper-token' });
+
+      expect(response.status).toBe(200);
+      expect((await response.json()).orderNumber).toBe('CAT-001');
+      expect(getUser).toHaveBeenCalledWith('wrapper-token');
+    });
+
+    it('returns 401 for a rejected Bearer token even when a cookie session exists', async () => {
+      // withAuth reads the cookie only when no Authorization header is sent.
+      const getUser = jest.fn(async (token?: string) =>
+        token
+          ? { data: { user: null }, error: { message: 'invalid JWT' } }
+          : { data: { user: { id: 'client-owner' } }, error: null },
+      );
+      mockedCreateClient.mockResolvedValue({ auth: { getUser } } as any);
+      mockedGetUserRole.mockResolvedValue('CLIENT');
+
+      const response = await getOrder('CAT-001', { Authorization: 'Bearer expired-token' });
+
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ error: 'Authentication required' });
+      expect(getUser).toHaveBeenCalledTimes(1);
+      expect(getUser).toHaveBeenCalledWith('expired-token');
+      expect(mockedPrisma.cateringRequest.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('returns 403 before any order lookup when the caller has no role', async () => {
+      // withAuth rejects an authenticated user whose profile role is missing.
+      mockCaller('client-owner', null);
+      const response = await getOrder();
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({ error: 'User role not found' });
+      expect(mockedPrisma.cateringRequest.findFirst).not.toHaveBeenCalled();
     });
   });
 
