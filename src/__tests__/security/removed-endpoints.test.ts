@@ -8,7 +8,7 @@
  * - POST /api/uploads/image      — mock scaffold, no callers.
  * - getUserFiles server action   — listed any user's files by id.
  */
-import { existsSync } from 'fs';
+import { existsSync, readdirSync, readFileSync } from 'fs';
 import path from 'path';
 
 const removed = [
@@ -33,9 +33,31 @@ describe('removed handlers on routes that still exist', () => {
   });
 });
 
-describe('removed routes with no remaining server callers', () => {
+// Source files under src/, skipping tests so this file does not match itself.
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      return entry.name === '__tests__' ? [] : sourceFiles(full);
+    }
+    return /\.(ts|tsx)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)
+      ? [full]
+      : [];
+  });
+}
+
+describe('removed routes with no remaining callers', () => {
   it('PUT /api/file-uploads/update-entity is gone', () => {
     const route = 'src/app/api/file-uploads/update-entity/route.ts';
     expect(existsSync(path.join(process.cwd(), route))).toBe(false);
+  });
+
+  it('no source file calls /api/file-uploads/update-entity', () => {
+    const callers = sourceFiles(path.join(process.cwd(), 'src'))
+      .filter((file) =>
+        readFileSync(file, 'utf8').includes('/api/file-uploads/update-entity'),
+      )
+      .map((file) => path.relative(process.cwd(), file));
+    expect(callers).toEqual([]);
   });
 });
