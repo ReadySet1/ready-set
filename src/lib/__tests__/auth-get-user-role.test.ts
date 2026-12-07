@@ -1,4 +1,5 @@
 import { createClient } from '@/utils/supabase/server';
+import { prisma } from '@/utils/prismaDB';
 
 jest.mock('@/utils/supabase/server', () => ({
   createClient: jest.fn(),
@@ -8,33 +9,9 @@ jest.mock('@/utils/supabase/server', () => ({
 const { getUserRole } = jest.requireActual<typeof import('@/lib/auth')>('@/lib/auth');
 
 const mockedCreateClient = jest.mocked(createClient);
+const findFirst = prisma.profile.findFirst as jest.Mock;
 
-/**
- * A Supabase client whose `profiles` lookup returns `profile` and whose
- * auth user carries `userMetadata` (which the user can set themselves).
- */
-const mockSupabase = (
-  profile: { type: string | null } | null,
-  userMetadata: Record<string, unknown> = {},
-) => {
-  const single = jest.fn().mockResolvedValue({
-    data: profile,
-    error: profile ? null : { code: 'PGRST116', message: 'Row not found' },
-  });
-  mockedCreateClient.mockResolvedValue({
-    from: jest.fn().mockReturnValue({
-      select: jest.fn().mockReturnValue({
-        eq: jest.fn().mockReturnValue({ single }),
-      }),
-    }),
-    auth: {
-      getUser: jest.fn().mockResolvedValue({
-        data: { user: { id: 'user-1', user_metadata: userMetadata } },
-        error: null,
-      }),
-    },
-  } as any);
-};
+const USER_ID = '7d0b5c1e-2f3a-4b6c-9d8e-1a2b3c4d5e6f';
 
 describe('getUserRole', () => {
   beforeEach(() => {
@@ -43,27 +20,38 @@ describe('getUserRole', () => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
   });
 
+  afterEach(() => {
+    // The role must come from the database, never from the cookie-bound
+    // Supabase client (RLS) or from user-editable user_metadata.
+    expect(mockedCreateClient).not.toHaveBeenCalled();
+  });
+
   it('returns the role from the profile', async () => {
-    mockSupabase({ type: 'SUPER_ADMIN' });
+    findFirst.mockResolvedValue({ type: 'SUPER_ADMIN' });
 
-    await expect(getUserRole('user-1')).resolves.toBe('SUPER_ADMIN');
+    await expect(getUserRole(USER_ID)).resolves.toBe('SUPER_ADMIN');
   });
 
-  it('returns null when there is no profile, even with user_metadata.role set', async () => {
-    mockSupabase(null, { role: 'SUPER_ADMIN' });
+  it('returns null when there is no profile', async () => {
+    findFirst.mockResolvedValue(null);
 
-    await expect(getUserRole('user-1')).resolves.toBeNull();
+    await expect(getUserRole(USER_ID)).resolves.toBeNull();
   });
 
-  it('ignores user_metadata.role when the profile has no type', async () => {
-    mockSupabase({ type: null }, { role: 'ADMIN' });
+  it('excludes soft-deleted profiles', async () => {
+    // A soft-deleted profile is filtered out by the query, so Prisma returns null.
+    findFirst.mockResolvedValue(null);
 
-    await expect(getUserRole('user-1')).resolves.toBeNull();
+    await expect(getUserRole(USER_ID)).resolves.toBeNull();
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { id: USER_ID, deletedAt: null },
+      select: { type: true },
+    });
   });
 
-  it('prefers the profile role over user_metadata', async () => {
-    mockSupabase({ type: 'DRIVER' }, { role: 'SUPER_ADMIN' });
+  it('returns null without throwing when Prisma fails', async () => {
+    findFirst.mockRejectedValue(new Error('Error creating UUID, invalid character'));
 
-    await expect(getUserRole('user-1')).resolves.toBe('DRIVER');
+    await expect(getUserRole('not-a-uuid')).resolves.toBeNull();
   });
 });
