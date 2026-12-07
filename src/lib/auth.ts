@@ -140,6 +140,8 @@ export async function updateUserRole(userId: string, role: 'VENDOR' | 'CLIENT' |
 // Reads the role via Prisma rather than the cookie-bound Supabase client, so it
 // works for Bearer-only requests (no session → RLS would hide the row).
 // Roles come only from profiles.type. Never throws: any failure returns null.
+// Prisma bypasses RLS, so userId must be an auth user id the caller already
+// verified (e.g. from supabase.auth.getUser), never request-supplied input.
 export async function getUserRole(userId: string): Promise<string | null> {
   try {
     const profile = await prisma.profile.findFirst({

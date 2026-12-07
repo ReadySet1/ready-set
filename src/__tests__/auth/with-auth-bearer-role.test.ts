@@ -42,4 +42,25 @@ describe('withAuth with the real getUserRole', () => {
     expect(result.context.user.id).toBe(USER_ID);
     expect(result.context.user.type).toBe('DRIVER');
   });
+
+  it('denies a Bearer-only request when the profile is missing', async () => {
+    const getUser = jest.fn().mockResolvedValue({
+      data: { user: { id: USER_ID, email: 'driver@example.com' } },
+      error: null,
+    });
+    mockedCreateClient.mockResolvedValue({ auth: { getUser } } as any);
+    findFirst.mockResolvedValue(null);
+
+    const request = new NextRequest(new URL('http://localhost:3000/api/test'), {
+      headers: { authorization: 'Bearer token-abc' },
+    });
+
+    const result = await withAuth(request, { allowedRoles: ['DRIVER'] });
+
+    expect(result.success).toBe(false);
+    expect(result.response?.status).toBe(403);
+    await expect(result.response?.json()).resolves.toEqual({
+      error: 'User role not found',
+    });
+  });
 });
