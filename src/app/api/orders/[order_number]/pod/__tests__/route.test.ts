@@ -51,9 +51,11 @@ const setupMocks = (opts: { role?: string } = {}) => {
   } as any);
 
   (mockedPrisma.profile.findUnique as jest.Mock).mockResolvedValue({ id: 'user-1', type: role });
+  (mockedPrisma.profile.findFirst as jest.Mock).mockResolvedValue({ id: 'user-1', type: role });
   (mockedPrisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
     id: 'order-123',
     orderNumber: 'CAT-001',
+    dispatches: [],
   });
   (mockedPrisma.onDemand.findFirst as jest.Mock).mockResolvedValue(null);
   (mockedPrisma.dispatch.findFirst as jest.Mock).mockResolvedValue({ id: 'dispatch-1' });
@@ -180,6 +182,7 @@ describe('POD POST — deliveries mirror regression', () => {
         id: 'order-123',
         orderNumber: 'CAT-001',
         fileUploads: [],
+        dispatches: [],
       });
 
       const req = new NextRequest('http://localhost:3000/api/orders/CAT-001/pod', {
@@ -323,9 +326,11 @@ describe('POD GET — returns every photo on the order', () => {
   });
 
   it('lists all proof-of-delivery photos oldest first', async () => {
+    // The caller (user-1, DRIVER) must be the assigned driver to read the POD.
     (mockedPrisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
       id: 'order-123',
       orderNumber: 'CAT-001',
+      dispatches: [{ driverId: 'user-1' }],
       fileUploads: [
         { id: 'f1', fileUrl: 'https://cdn/1.jpg', uploadedAt: new Date('2026-10-16T10:00:00Z') },
         { id: 'f2', fileUrl: 'https://cdn/2.jpg', uploadedAt: new Date('2026-10-16T10:01:00Z') },
@@ -350,6 +355,176 @@ describe('POD GET — returns every photo on the order', () => {
     expect(findArgs.include.fileUploads).toEqual(
       expect.objectContaining({ orderBy: { uploadedAt: 'asc' }, take: 3 }),
     );
+  });
+});
+
+describe('POD GET — authorization', () => {
+  // Caller is always user-1 (setupMocks); the order is owned by client-owner
+  // and assigned to driver-456 unless a test says otherwise.
+  const mockOrder = (overrides: Record<string, unknown> = {}) =>
+    (mockedPrisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
+      id: 'order-123',
+      orderNumber: 'CAT-001',
+      userId: 'client-owner',
+      dispatches: [{ driverId: 'driver-456' }],
+      fileUploads: [
+        { id: 'f1', fileUrl: 'https://cdn/1.jpg', uploadedAt: new Date('2026-10-16T10:00:00Z') },
+      ],
+      ...overrides,
+    });
+
+  const getPod = async () => {
+    const { GET } = await importRoute();
+    return GET(
+      new NextRequest('http://localhost:3000/api/orders/CAT-001/pod', { method: 'GET' }),
+      { params: Promise.resolve({ order_number: 'CAT-001' }) },
+    );
+  };
+
+  const expectHidden = async (res: Response) => {
+    expect(res.status).toBe(404);
+    const data = await res.json();
+    expect(data).toEqual({ success: false, error: 'Order not found' });
+    expect(data).not.toHaveProperty('hasPhoto');
+    expect(data).not.toHaveProperty('photos');
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('returns 404 without POD data to a client who does not own the order', async () => {
+    setupMocks({ role: 'CLIENT' });
+    mockOrder();
+    await expectHidden(await getPod());
+  });
+
+  it('returns 404 to a driver with no dispatch on the order', async () => {
+    setupMocks({ role: 'DRIVER' });
+    mockOrder();
+    await expectHidden(await getPod());
+  });
+
+  it('returns 200 to the order owner', async () => {
+    setupMocks({ role: 'CLIENT' });
+    mockOrder({ userId: 'user-1' });
+    const res = await getPod();
+    expect(res.status).toBe(200);
+    expect((await res.json()).hasPhoto).toBe(true);
+  });
+
+  it('returns 200 to the assigned driver', async () => {
+    setupMocks({ role: 'DRIVER' });
+    mockOrder({ dispatches: [{ driverId: 'driver-456' }, { driverId: 'user-1' }] });
+    const res = await getPod();
+    expect(res.status).toBe(200);
+    expect((await res.json()).hasPhoto).toBe(true);
+  });
+
+  it('returns 200 to the driver assigned to an on-demand order', async () => {
+    setupMocks({ role: 'DRIVER' });
+    (mockedPrisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue(null);
+    (mockedPrisma.onDemand.findFirst as jest.Mock).mockResolvedValue({
+      id: 'od-123',
+      orderNumber: 'CAT-001',
+      userId: 'client-owner',
+      dispatches: [{ driverId: 'user-1' }],
+      fileUploads: [
+        { id: 'f1', fileUrl: 'https://cdn/1.jpg', uploadedAt: new Date('2026-10-16T10:00:00Z') },
+      ],
+    });
+    const res = await getPod();
+    expect(res.status).toBe(200);
+    expect((await res.json()).hasPhoto).toBe(true);
+    expect(mockedPrisma.onDemand.findFirst).toHaveBeenCalled();
+  });
+
+  it('returns 200 to ADMIN on an order they neither own nor drive', async () => {
+    setupMocks({ role: 'ADMIN' });
+    mockOrder();
+    const res = await getPod();
+    expect(res.status).toBe(200);
+    expect((await res.json()).hasPhoto).toBe(true);
+  });
+
+  it('returns 404 to a soft-deleted staff profile that neither owns nor drives the order', async () => {
+    setupMocks({ role: 'ADMIN' });
+    // The ADMIN profile is soft-deleted: a lookup filtering deletedAt finds no row.
+    const deletedAdmin = { id: 'user-1', type: 'ADMIN', deletedAt: new Date('2026-11-01T00:00:00Z') };
+    (mockedPrisma.profile.findUnique as jest.Mock).mockResolvedValue(deletedAdmin);
+    (mockedPrisma.profile.findFirst as jest.Mock).mockImplementation(
+      async ({ where }: { where?: { deletedAt?: unknown } }) =>
+        where && 'deletedAt' in where && where.deletedAt === null ? null : deletedAdmin,
+    );
+    mockOrder();
+    await expectHidden(await getPod());
+  });
+
+  it('returns 404 without POD data to a client who does not own the on-demand order', async () => {
+    setupMocks({ role: 'CLIENT' });
+    (mockedPrisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue(null);
+    (mockedPrisma.onDemand.findFirst as jest.Mock).mockResolvedValue({
+      id: 'od-123',
+      orderNumber: 'CAT-001',
+      userId: 'client-owner',
+      dispatches: [{ driverId: 'driver-456' }],
+      fileUploads: [
+        { id: 'f1', fileUrl: 'https://cdn/1.jpg', uploadedAt: new Date('2026-10-16T10:00:00Z') },
+      ],
+    });
+    await expectHidden(await getPod());
+    expect(mockedPrisma.onDemand.findFirst).toHaveBeenCalled();
+  });
+
+  describe('caller without an active profile', () => {
+    const expectOrderNotQueried = () => {
+      expect(mockedPrisma.cateringRequest.findFirst).not.toHaveBeenCalled();
+      expect(mockedPrisma.onDemand.findFirst).not.toHaveBeenCalled();
+    };
+
+    it('returns 404 to the order owner without looking up the order', async () => {
+      setupMocks({ role: 'CLIENT' });
+      (mockedPrisma.profile.findFirst as jest.Mock).mockResolvedValue(null);
+      mockOrder({ userId: 'user-1' });
+      await expectHidden(await getPod());
+      expectOrderNotQueried();
+    });
+
+    it('returns 404 to the assigned driver without looking up the order', async () => {
+      setupMocks({ role: 'DRIVER' });
+      (mockedPrisma.profile.findFirst as jest.Mock).mockResolvedValue(null);
+      mockOrder({ dispatches: [{ driverId: 'user-1' }] });
+      await expectHidden(await getPod());
+      expectOrderNotQueried();
+    });
+
+    it('answers with the same status and body as a missing order', async () => {
+      setupMocks({ role: 'CLIENT' });
+      (mockedPrisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue(null);
+      const missingOrder = await getPod();
+
+      setupMocks({ role: 'CLIENT' });
+      (mockedPrisma.profile.findFirst as jest.Mock).mockResolvedValue(null);
+      mockOrder({ userId: 'user-1' });
+      const noProfile = await getPod();
+
+      expect(noProfile.status).toBe(missingOrder.status);
+      expect(await noProfile.json()).toEqual(await missingOrder.json());
+    });
+  });
+
+  it('returns 401 without a session and does not look up the order', async () => {
+    setupMocks({ role: 'ADMIN' });
+    mockedCreateClient.mockResolvedValue({
+      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: null }, error: null }) },
+    } as any);
+    mockOrder();
+
+    const res = await getPod();
+
+    expect(res.status).toBe(401);
+    expect(mockedPrisma.cateringRequest.findFirst).not.toHaveBeenCalled();
+    expect(mockedPrisma.onDemand.findFirst).not.toHaveBeenCalled();
   });
 });
 
