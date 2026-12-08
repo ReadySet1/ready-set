@@ -475,6 +475,57 @@ describe('POD GET — authorization', () => {
     await expectHidden(await getPod());
     expect(mockedPrisma.onDemand.findFirst).toHaveBeenCalled();
   });
+
+  describe('caller without an active profile', () => {
+    const expectOrderNotQueried = () => {
+      expect(mockedPrisma.cateringRequest.findFirst).not.toHaveBeenCalled();
+      expect(mockedPrisma.onDemand.findFirst).not.toHaveBeenCalled();
+    };
+
+    it('returns 404 to the order owner without looking up the order', async () => {
+      setupMocks({ role: 'CLIENT' });
+      (mockedPrisma.profile.findFirst as jest.Mock).mockResolvedValue(null);
+      mockOrder({ userId: 'user-1' });
+      await expectHidden(await getPod());
+      expectOrderNotQueried();
+    });
+
+    it('returns 404 to the assigned driver without looking up the order', async () => {
+      setupMocks({ role: 'DRIVER' });
+      (mockedPrisma.profile.findFirst as jest.Mock).mockResolvedValue(null);
+      mockOrder({ dispatches: [{ driverId: 'user-1' }] });
+      await expectHidden(await getPod());
+      expectOrderNotQueried();
+    });
+
+    it('answers with the same status and body as a missing order', async () => {
+      setupMocks({ role: 'CLIENT' });
+      (mockedPrisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue(null);
+      const missingOrder = await getPod();
+
+      setupMocks({ role: 'CLIENT' });
+      (mockedPrisma.profile.findFirst as jest.Mock).mockResolvedValue(null);
+      mockOrder({ userId: 'user-1' });
+      const noProfile = await getPod();
+
+      expect(noProfile.status).toBe(missingOrder.status);
+      expect(await noProfile.json()).toEqual(await missingOrder.json());
+    });
+  });
+
+  it('returns 401 without a session and does not look up the order', async () => {
+    setupMocks({ role: 'ADMIN' });
+    mockedCreateClient.mockResolvedValue({
+      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: null }, error: null }) },
+    } as any);
+    mockOrder();
+
+    const res = await getPod();
+
+    expect(res.status).toBe(401);
+    expect(mockedPrisma.cateringRequest.findFirst).not.toHaveBeenCalled();
+    expect(mockedPrisma.onDemand.findFirst).not.toHaveBeenCalled();
+  });
 });
 
 describe('POD DELETE — one specific photo by file id (admin)', () => {

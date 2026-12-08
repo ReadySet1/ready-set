@@ -47,32 +47,43 @@ export async function GET(
       );
     }
 
+    // Same 404 for a missing order, a caller without access and a caller
+    // without an active profile, so order numbers can't be probed.
+    const orderNotFound = () =>
+      NextResponse.json(
+        { success: false, error: 'Order not found' },
+        { status: 404 }
+      );
+
+    // A caller needs an active profile before the order is looked up.
+    const callerProfile = await prisma.profile.findFirst({
+      where: { id: user.id, deletedAt: null },
+      select: { type: true },
+    });
+    if (!callerProfile) {
+      return orderNotFound();
+    }
+
     // Find the order and its POD photos
     let photos: Array<{ id: string; fileUrl: string; uploadedAt: Date }> = [];
     let orderUserId: string | null = null;
     let assignedDriverIds: Array<string | null> = [];
 
-    // Try catering request first; the caller's role is read in parallel
-    const [callerProfile, cateringRequest] = await Promise.all([
-      prisma.profile.findFirst({
-        where: { id: user.id, deletedAt: null },
-        select: { type: true },
-      }),
-      prisma.cateringRequest.findFirst({
-        where: {
-          orderNumber: { equals: orderNumber, mode: 'insensitive' },
-          deletedAt: null,
+    // Try catering request first
+    const cateringRequest = await prisma.cateringRequest.findFirst({
+      where: {
+        orderNumber: { equals: orderNumber, mode: 'insensitive' },
+        deletedAt: null,
+      },
+      include: {
+        fileUploads: {
+          where: { category: DELIVERY_PHOTO_CATEGORY },
+          orderBy: { uploadedAt: 'asc' },
+          take: POD_MAX_PHOTOS,
         },
-        include: {
-          fileUploads: {
-            where: { category: DELIVERY_PHOTO_CATEGORY },
-            orderBy: { uploadedAt: 'asc' },
-            take: POD_MAX_PHOTOS,
-          },
-          dispatches: { select: { driverId: true } },
-        },
-      }),
-    ]);
+        dispatches: { select: { driverId: true } },
+      },
+    });
 
     let orderFound = !!cateringRequest;
     if (cateringRequest) {
@@ -104,21 +115,17 @@ export async function GET(
       }
     }
 
-    // Staff, owner or assigned driver only; anyone else gets the same 404 as
-    // a missing order so order numbers can't be probed.
+    // Staff, owner or assigned driver only
     if (
       !orderFound ||
       !canReadOrder({
         callerId: user.id,
-        callerType: callerProfile?.type,
+        callerType: callerProfile.type,
         orderUserId,
         assignedDriverIds,
       })
     ) {
-      return NextResponse.json(
-        { success: false, error: 'Order not found' },
-        { status: 404 }
-      );
+      return orderNotFound();
     }
 
     const [first] = photos;
