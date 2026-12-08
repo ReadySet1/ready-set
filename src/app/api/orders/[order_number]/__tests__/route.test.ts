@@ -527,7 +527,10 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
         from: jest.fn().mockReturnValue({
           select: jest.fn().mockReturnThis(),
           eq: jest.fn().mockReturnThis(),
-          single: jest.fn().mockResolvedValue({ data: null, error: { message: 'No rows' } }),
+          single: jest.fn().mockResolvedValue({
+            data: null,
+            error: { code: 'PGRST116', message: 'No rows' },
+          }),
         }),
       } as any);
 
@@ -540,6 +543,57 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
       expect(response.status).toBe(404);
       expect(await response.json()).toEqual({ message: 'Order not found' });
       expect(mockedPrisma.cateringRequest.update).not.toHaveBeenCalled();
+    });
+
+    describe('when the caller profile lookup fails', () => {
+      // A failed lookup (not "no row") must not be folded into the deny path,
+      // and its 500 must not depend on whether the order exists.
+      const mockProfileLookupError = () => {
+        mockedCreateClient.mockResolvedValue({
+          auth: {
+            getUser: jest.fn().mockResolvedValue({
+              data: { user: { id: 'admin-user-id' } },
+              error: null,
+            }),
+          },
+          from: jest.fn().mockReturnValue({
+            select: jest.fn().mockReturnThis(),
+            eq: jest.fn().mockReturnThis(),
+            single: jest.fn().mockResolvedValue({
+              data: null,
+              error: { code: '57014', message: 'canceling statement due to statement timeout' },
+            }),
+          }),
+        } as any);
+      };
+
+      it('returns 500 for a missing order', async () => {
+        (mockedPrisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue(null);
+        (mockedPrisma.onDemand.findFirst as jest.Mock).mockResolvedValue(null);
+        mockProfileLookupError();
+
+        const { PATCH } = await importRoute();
+
+        const response = await PATCH(createPatchRequest({ status: 'COMPLETED' }, 'NONEXISTENT'), {
+          params: Promise.resolve({ order_number: 'NONEXISTENT' }),
+        });
+
+        expect(response.status).toBe(500);
+      });
+
+      it('returns 500 for an existing order and does not update it', async () => {
+        setupMocks({ status: 'IN_PROGRESS', driverStatus: 'ARRIVED_TO_CLIENT' });
+        mockProfileLookupError();
+
+        const { PATCH } = await importRoute();
+
+        const response = await PATCH(createPatchRequest({ status: 'COMPLETED' }), {
+          params: Promise.resolve({ order_number: 'CAT-001' }),
+        });
+
+        expect(response.status).toBe(500);
+        expect(mockedPrisma.cateringRequest.update).not.toHaveBeenCalled();
+      });
     });
 
     it('returns 403 for a status-only PATCH from the order owner, who may read but is not the assigned driver', async () => {

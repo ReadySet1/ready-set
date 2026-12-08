@@ -1,7 +1,7 @@
 /**
- * Who may read an order (detail, proof-of-delivery): staff, the order's owner,
- * or a driver assigned to it through a dispatch. Same rule as the order files
- * route. Pure — callers load the data.
+ * Who may read an order (detail, proof-of-delivery, files, and the PATCH read
+ * gate): staff, the order's owner, or a driver assigned to it through a
+ * dispatch. Pure — callers load the data.
  */
 const STAFF_ROLES = new Set(['ADMIN', 'SUPER_ADMIN', 'HELPDESK']);
 

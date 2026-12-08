@@ -420,8 +420,8 @@ export async function PATCH(
     // The catering lookup, the on-demand lookup and the caller's role lookup
     // are independent, so they are issued together (one round trip instead of
     // up to three — the database is ~150 ms from the app server). Catering
-    // still wins when both tables match. The role lookup's outcome is only
-    // consulted where it was before (after the 404 check).
+    // still wins when both tables match. The role lookup's error is checked
+    // before the missing-order 404; its role is used after it.
     let existingOrder: Order | null = null;
     let orderType: 'catering' | 'on_demand' = 'catering';
 
@@ -487,6 +487,16 @@ export async function PATCH(
       orderType = 'on_demand';
     }
 
+    // A failed role lookup (anything but "no row") is a server error, checked
+    // before the missing-order 404 so the answer doesn't depend on whether the
+    // order exists. Folding it into the deny path would show a real admin a
+    // false "Order not found".
+    const { data: readerProfile, error: readerProfileError } = unwrap(await callerProfileLookup);
+    if (readerProfileError && readerProfileError.code !== 'PGRST116') {
+      console.error("Caller profile lookup failed on order PATCH:", readerProfileError);
+      return NextResponse.json({ message: "Internal server error" }, { status: 500 });
+    }
+
     if (!existingOrder) {
       return NextResponse.json({ message: "Order not found" }, { status: 404 });
     }
@@ -494,7 +504,6 @@ export async function PATCH(
     // A caller who cannot read the order gets the same 404 as a missing order,
     // with or without a profile role, so order numbers can't be probed. Callers
     // who can read it fall through to the edit and status checks below.
-    const { data: readerProfile } = unwrap(await callerProfileLookup);
     const mayRead = canReadOrder({
       callerId: user.id,
       callerType: readerProfile?.type,
@@ -510,8 +519,9 @@ export async function PATCH(
     // references Profile, whose id equals the auth user id. Admins/helpdesk are
     // exempt (they manage all orders). This guards BOTH `driverStatus` and a
     // status-only PATCH (`{ status }`) — the driver client sends the latter on
-    // completion, and without this any authenticated user could drive any order's
-    // status by order number (the role check below only runs for field updates).
+    // completion, and without this any caller who can read the order (e.g. its
+    // owner) could drive its status (the role check below only runs for field
+    // updates).
     let callerIsPrivileged = false;
     if (driverStatus || status) {
       const { data: callerProfile } = unwrap(await callerProfileLookup);
