@@ -496,10 +496,9 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
       } as any);
     };
 
-    it('returns 403 for a status-only PATCH from a non-assigned, non-privileged user (IDOR closed)', async () => {
-      // Order is assigned to driver 'driver-456' via dispatch; caller is a
-      // DIFFERENT driver. A bare { status: "COMPLETED" } previously skipped the
-      // ownership check entirely — now it must be rejected.
+    it('returns the missing-order 404 for a status-only PATCH from a driver not dispatched to the order', async () => {
+      // Order is assigned to driver 'driver-456' via dispatch; the caller is a
+      // different driver, who cannot read the order.
       setupMocks({ status: 'IN_PROGRESS', driverStatus: 'ARRIVED_TO_CLIENT' });
       mockCaller('attacker-user-id', 'DRIVER');
 
@@ -510,10 +509,55 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
 
       const response = await PATCH(request, { params });
 
-      expect(response.status).toBe(403);
-      const data = await response.json();
-      expect(data.message).toBe('You are not assigned to this delivery');
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ message: 'Order not found' });
       // The order must never be updated when authorization fails.
+      expect(mockedPrisma.cateringRequest.update).not.toHaveBeenCalled();
+    });
+
+    it('returns the missing-order 404 to a caller without a profile role who neither owns nor drives the order', async () => {
+      setupMocks({ status: 'IN_PROGRESS', driverStatus: 'ARRIVED_TO_CLIENT' });
+      mockedCreateClient.mockResolvedValue({
+        auth: {
+          getUser: jest.fn().mockResolvedValue({
+            data: { user: { id: 'no-role-user-id' } },
+            error: null,
+          }),
+        },
+        from: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnThis(),
+          eq: jest.fn().mockReturnThis(),
+          single: jest.fn().mockResolvedValue({ data: null, error: { message: 'No rows' } }),
+        }),
+      } as any);
+
+      const { PATCH } = await importRoute();
+
+      const response = await PATCH(createPatchRequest({ status: 'COMPLETED' }), {
+        params: Promise.resolve({ order_number: 'CAT-001' }),
+      });
+
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ message: 'Order not found' });
+      expect(mockedPrisma.cateringRequest.update).not.toHaveBeenCalled();
+    });
+
+    it('returns 403 for a status-only PATCH from the order owner, who may read but is not the assigned driver', async () => {
+      setupMocks({
+        status: 'IN_PROGRESS',
+        driverStatus: 'ARRIVED_TO_CLIENT',
+        userId: 'owner-user-id',
+      });
+      mockCaller('owner-user-id', 'CLIENT');
+
+      const { PATCH } = await importRoute();
+
+      const response = await PATCH(createPatchRequest({ status: 'COMPLETED' }), {
+        params: Promise.resolve({ order_number: 'CAT-001' }),
+      });
+
+      expect(response.status).toBe(403);
+      expect((await response.json()).message).toBe('You are not assigned to this delivery');
       expect(mockedPrisma.cateringRequest.update).not.toHaveBeenCalled();
     });
 

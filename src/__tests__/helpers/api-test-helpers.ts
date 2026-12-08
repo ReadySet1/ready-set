@@ -178,6 +178,7 @@ export function createMockCateringOrder(overrides?: Partial<MockOrder>): any {
     deliveryAddress: createMockAddress({
       address: "456 Delivery Ave",
     }),
+    dispatches: [],
     ...overrides,
   };
 }
@@ -208,6 +209,7 @@ export function createMockOnDemandOrder(overrides?: Partial<MockOrder>): any {
       address: "012 Delivery Way",
       city: "Oakland",
     }),
+    dispatches: [],
     ...overrides,
   };
 }

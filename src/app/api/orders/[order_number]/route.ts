@@ -491,6 +491,20 @@ export async function PATCH(
       return NextResponse.json({ message: "Order not found" }, { status: 404 });
     }
 
+    // A caller who cannot read the order gets the same 404 as a missing order,
+    // with or without a profile role, so order numbers can't be probed. Callers
+    // who can read it fall through to the edit and status checks below.
+    const { data: readerProfile } = unwrap(await callerProfileLookup);
+    const mayRead = canReadOrder({
+      callerId: user.id,
+      callerType: readerProfile?.type,
+      orderUserId: existingOrder.userId,
+      assignedDriverIds: (cateringRequest ?? onDemandOrder)!.dispatches.map((d) => d.driver?.id),
+    });
+    if (!mayRead) {
+      return NextResponse.json({ message: "Order not found" }, { status: 404 });
+    }
+
     // AuthZ for status-changing updates (OWASP A01 / IDOR): a DRIVER may only
     // change the status of an order assigned to THEM via Dispatch. Dispatch.driver
     // references Profile, whose id equals the auth user id. Admins/helpdesk are
