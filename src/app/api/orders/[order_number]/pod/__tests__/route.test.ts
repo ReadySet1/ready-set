@@ -526,6 +526,101 @@ describe('POD GET — authorization', () => {
     expect(mockedPrisma.cateringRequest.findFirst).not.toHaveBeenCalled();
     expect(mockedPrisma.onDemand.findFirst).not.toHaveBeenCalled();
   });
+
+  it('looks up only an active caller profile', async () => {
+    setupMocks({ role: 'ADMIN' });
+    mockOrder();
+
+    await getPod();
+
+    expect(mockedPrisma.profile.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'user-1', deletedAt: null } }),
+    );
+  });
+});
+
+describe('POD GET — request transport', () => {
+  // A Bearer token is used when one is sent; the cookie session otherwise.
+  // A rejected token is a 401 with no cookie retry.
+  const transportGetUser = (cookieUser: { id: string } | null = { id: 'user-1' }) =>
+    jest.fn(async (token?: string) => {
+      if (token === undefined) {
+        return cookieUser
+          ? { data: { user: cookieUser }, error: null }
+          : { data: { user: null }, error: { message: 'no session' } };
+      }
+      return token === 'good-token'
+        ? { data: { user: { id: 'user-1' } }, error: null }
+        : { data: { user: null }, error: { message: 'invalid token' } };
+    });
+
+  const getPodWith = async (headers: Record<string, string> = {}) => {
+    const { GET } = await importRoute();
+    return GET(
+      new NextRequest('http://localhost:3000/api/orders/CAT-001/pod', { method: 'GET', headers }),
+      { params: Promise.resolve({ order_number: 'CAT-001' }) },
+    );
+  };
+
+  const useGetUser = (getUser: jest.Mock) =>
+    mockedCreateClient.mockResolvedValue({ auth: { getUser } } as any);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    setupMocks({ role: 'ADMIN' });
+    (mockedPrisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
+      id: 'order-123',
+      orderNumber: 'CAT-001',
+      userId: 'client-owner',
+      dispatches: [],
+      fileUploads: [],
+    });
+  });
+
+  it('answers 401 to a rejected Bearer token without trying the cookie session', async () => {
+    const getUser = transportGetUser();
+    useGetUser(getUser);
+
+    const res = await getPodWith({ authorization: 'Bearer bad-token' });
+
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ success: false, error: 'Unauthorized' });
+    expect(getUser).not.toHaveBeenCalledWith();
+    expect(mockedPrisma.profile.findFirst).not.toHaveBeenCalled();
+    expect(mockedPrisma.cateringRequest.findFirst).not.toHaveBeenCalled();
+    expect(mockedPrisma.onDemand.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('accepts a valid Bearer token when the cookie session has expired', async () => {
+    const getUser = transportGetUser(null);
+    useGetUser(getUser);
+
+    const res = await getPodWith({ authorization: 'Bearer good-token' });
+
+    expect(res.status).toBe(200);
+    expect(getUser).toHaveBeenCalledWith('good-token');
+  });
+
+  it('uses the cookie session when no Authorization header is sent', async () => {
+    const getUser = transportGetUser();
+    useGetUser(getUser);
+
+    const res = await getPodWith();
+
+    expect(res.status).toBe(200);
+    expect(getUser).toHaveBeenCalledWith();
+  });
+
+  it('uses the cookie session when the Authorization header is not a Bearer token', async () => {
+    const getUser = transportGetUser();
+    useGetUser(getUser);
+
+    const res = await getPodWith({ authorization: 'Basic abc' });
+
+    expect(res.status).toBe(200);
+    expect(getUser).toHaveBeenCalledTimes(1);
+    expect(getUser).toHaveBeenCalledWith();
+  });
 });
 
 describe('POD DELETE — one specific photo by file id (admin)', () => {
@@ -627,5 +722,34 @@ describe('POD DELETE — one specific photo by file id (admin)', () => {
 
     expect(res.status).toBe(403);
     expect(mockedPrisma.fileUpload.delete).not.toHaveBeenCalled();
+  });
+
+  it('looks up only an active caller profile', async () => {
+    const { DELETE } = await importRoute();
+
+    await DELETE(deleteRequest('?fileUploadId=f2'), ctx());
+
+    expect(mockedPrisma.profile.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'user-1', deletedAt: null } }),
+    );
+  });
+
+  it('refuses a soft-deleted admin profile and deletes nothing', async () => {
+    // The admin row exists only for a lookup that ignores deletedAt.
+    const deletedAdmin = { id: 'user-1', type: 'ADMIN', deletedAt: new Date('2026-11-01T00:00:00Z') };
+    (mockedPrisma.profile.findUnique as jest.Mock).mockResolvedValue(deletedAdmin);
+    (mockedPrisma.profile.findFirst as jest.Mock).mockImplementation(
+      async ({ where }: { where?: { deletedAt?: unknown } }) =>
+        where && 'deletedAt' in where && where.deletedAt === null ? null : deletedAdmin,
+    );
+    const { DELETE } = await importRoute();
+
+    const res = await DELETE(deleteRequest('?fileUploadId=f2'), ctx());
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ success: false, error: 'Access denied' });
+    expect(mockedPrisma.fileUpload.delete).not.toHaveBeenCalled();
+    const { deletePODImage } = jest.requireMock('@/utils/supabase/storage');
+    expect(deletePODImage).not.toHaveBeenCalled();
   });
 });

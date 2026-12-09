@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getRequestUser } from '@/utils/supabase/request-user';
+import {
+  getRequestUser,
+  getRequestUserWithoutFallback,
+} from '@/utils/supabase/request-user';
 import { prisma } from '@/utils/prismaDB';
 import { deletePODImage } from '@/utils/supabase/storage';
 import * as Sentry from '@sentry/nextjs';
@@ -37,8 +40,9 @@ export async function GET(
     const { order_number: encodedOrderNumber } = await params;
     const orderNumber = decodeURIComponent(encodedOrderNumber);
 
-    // Authenticate user (Bearer token first, cookie session fallback)
-    const user = await getRequestUser(request);
+    // Bearer token when an Authorization header carries one; otherwise the
+    // cookie session. A rejected token is a 401 with no cookie retry.
+    const user = await getRequestUserWithoutFallback(request);
 
     if (!user?.id) {
       return NextResponse.json(
@@ -195,8 +199,8 @@ export async function DELETE(
     }
 
     // Get user profile to check role - only ADMIN or SUPER_ADMIN can delete
-    const userProfile = await prisma.profile.findUnique({
-      where: { id: user.id },
+    const userProfile = await prisma.profile.findFirst({
+      where: { id: user.id, deletedAt: null },
       select: { type: true },
     });
 
