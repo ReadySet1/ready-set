@@ -166,6 +166,11 @@ export interface CateringRequest extends BaseOrder {
   pricingTierId?: string | null; // Prisma: String?
   deliveryCost?: PrismaDecimal | null; // Prisma: Decimal?
   deliveryDistance?: PrismaDecimal | null; // Prisma: Decimal?
+  // Partner orders (contract v0.5)
+  driverCheckInCode?: string | null; // Prisma: String? (driver_check_in_code)
+  driverCheckInPhone?: string | null; // Prisma: String? (driver_check_in_phone)
+  partnerItems?: unknown; // Prisma: Json? (partner_items) — read with parsePartnerItems()
+  manifestUrl?: string | null; // Prisma: String? (manifest_url), source link of the manifest PDF
 }
 
 // Updated OnDemand interface (based on Prisma OnDemand)

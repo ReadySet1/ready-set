@@ -41,7 +41,7 @@ const AdditionalInfo: React.FC<AdditionalInfoProps> = ({
         <Alert className="bg-blue-50 border-blue-200">
           <Truck className="h-5 w-5 text-blue-600" />
           <AlertTitle className="text-blue-800 font-medium">Pickup Notes</AlertTitle>
-          <AlertDescription className="text-blue-700 mt-1">
+          <AlertDescription className="text-blue-700 mt-1 whitespace-pre-line">
             {pickupNotes}
           </AlertDescription>
         </Alert>

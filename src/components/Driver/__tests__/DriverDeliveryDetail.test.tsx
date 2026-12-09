@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { DriverDeliveryDetail } from "../DriverDeliveryDetail";
 import { DriverThemeProvider } from "@/components/Driver/ui/DriverThemeProvider";
@@ -1013,6 +1013,139 @@ describe("DriverDeliveryDetail", () => {
       expect(
         screen.queryByRole("img", { name: /proof of delivery/i }),
       ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("partner order details (CaterCow contract v0.5)", () => {
+    const SIGNED_MANIFEST_URL = "https://supabase.example/sign/manifest.pdf?token=t";
+
+    const STALE_MANIFEST_URL = "https://supabase.example/sign/old-manifest.pdf?token=t";
+
+    function installFetchWithManifest(
+      manifests: Array<{ fileUrl: string; isCurrentManifest: boolean }> = [
+        { fileUrl: SIGNED_MANIFEST_URL, isCurrentManifest: true },
+      ],
+    ) {
+      global.fetch = jest.fn((url: string) => {
+        if (String(url).includes("/files")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () =>
+              Promise.resolve([
+                ...manifests.map((m) => ({ category: "partner-manifest", ...m })),
+                { category: "pickup_photo", fileUrl: "https://supabase.example/sign/p.jpg" },
+              ]),
+          });
+        }
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(currentOrder) });
+      }) as unknown as typeof fetch;
+    }
+
+    it("shows the check-in code with a text link to the check-in number", async () => {
+      currentOrder = makeOrder({ driverCheckInCode: "CC-4821", driverCheckInPhone: "4155550199" });
+      renderDetail();
+
+      expect(await screen.findByText("CC-4821")).toBeInTheDocument();
+      // Formatted for reading; raw digits only in the sms: link.
+      expect(screen.getByText("(415) 555-0199")).toBeInTheDocument();
+      const link = screen.getByRole("link", { name: /text the code/i });
+      expect(link).toHaveAttribute("href", "sms:4155550199?body=CC-4821");
+      // Same touch target as the other driver buttons (NavigateButton): full width, bordered, focus ring.
+      expect(link).toHaveClass("w-full", "h-driver-control", "border-[1.5px]", "focus-visible:ring-2");
+    });
+
+    it("formats a check-in phone sent with punctuation and keeps only digits in the link", async () => {
+      currentOrder = makeOrder({ driverCheckInCode: "4821", driverCheckInPhone: "+1 415.555.0199" });
+      renderDetail();
+
+      expect(await screen.findByText("(415) 555-0199")).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /text the code/i })).toHaveAttribute(
+        "href",
+        "sms:+14155550199?body=4821",
+      );
+    });
+
+    it("lists the manifest items for the pickup check", async () => {
+      currentOrder = makeOrder({
+        partnerItems: [
+          { quantity: 2, name: "Carnitas tray" },
+          { quantity: 1, name: "Chips & salsa" },
+        ],
+      });
+      renderDetail();
+
+      expect(await screen.findByText("Carnitas tray")).toBeInTheDocument();
+      expect(screen.getByText("Chips & salsa")).toBeInTheDocument();
+      expect(screen.getByText("2 ×")).toBeInTheDocument();
+      expect(screen.getByText(/2 lines/i)).toBeInTheDocument();
+    });
+
+    it("links the stored manifest copy through the signed files URL", async () => {
+      currentOrder = makeOrder({ fileUploads: [{ category: "partner-manifest" }] });
+      installFetchWithManifest();
+      renderDetail();
+
+      const link = await screen.findByRole("link", { name: /manifest \(pdf\)/i });
+      expect(link).toHaveAttribute("href", SIGNED_MANIFEST_URL);
+      expect(link).toHaveClass("h-driver-control", "border-[1.5px]", "focus-visible:ring-2");
+    });
+
+    it("links the copy of the current link, not a newer-listed copy of an older one", async () => {
+      currentOrder = makeOrder({ fileUploads: [{ category: "partner-manifest" }] });
+      installFetchWithManifest([
+        { fileUrl: STALE_MANIFEST_URL, isCurrentManifest: false },
+        { fileUrl: SIGNED_MANIFEST_URL, isCurrentManifest: true },
+      ]);
+      renderDetail();
+
+      const link = await screen.findByRole("link", { name: /manifest \(pdf\)/i });
+      expect(link).toHaveAttribute("href", SIGNED_MANIFEST_URL);
+    });
+
+    it("shows no manifest link when only a copy of an older link is stored", async () => {
+      // A replace whose download failed: the copy of the old link is still there.
+      currentOrder = makeOrder({ fileUploads: [{ category: "partner-manifest" }] });
+      installFetchWithManifest([{ fileUrl: STALE_MANIFEST_URL, isCurrentManifest: false }]);
+      renderDetail();
+
+      await screen.findByText("Acme Corp");
+      await waitFor(() =>
+        expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining("/files"), expect.anything()),
+      );
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(screen.queryByRole("link", { name: /manifest/i })).not.toBeInTheDocument();
+      expect(document.querySelector(`a[href="${STALE_MANIFEST_URL}"]`)).toBeNull();
+    });
+
+    it("shows the drop-off unit on the address line", async () => {
+      currentOrder = makeOrder({
+        deliveryAddress: {
+          street1: "500 Howard St",
+          street2: "Floor 3",
+          city: "San Francisco",
+          state: "CA",
+          zip: "94105",
+        },
+      });
+      renderDetail();
+
+      expect(await screen.findByText("500 Howard St, Floor 3")).toBeInTheDocument();
+    });
+
+    it("renders none of it, and fetches no files, for an order without the fields", async () => {
+      renderDetail();
+      await screen.findByText("Acme Corp");
+
+      expect(screen.queryByText(/check-in/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/items to check/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /manifest/i })).not.toBeInTheDocument();
+      expect(global.fetch).not.toHaveBeenCalledWith(
+        expect.stringContaining("/files"),
+        expect.anything(),
+      );
     });
   });
 });
