@@ -421,13 +421,19 @@ export async function PATCH(
     // are independent, so they are issued together (one round trip instead of
     // up to three — the database is ~150 ms from the app server). Catering
     // still wins when both tables match. The role lookup's error is checked
-    // before the missing-order 404; its role is used after it.
+    // before the missing-order 404; its role is used after it. A soft-deleted
+    // profile matches no row, so its caller is treated as having no profile.
     let existingOrder: Order | null = null;
     let orderType: 'catering' | 'on_demand' = 'catering';
 
     const callerProfileLookup = settle(
       (async () =>
-        supabase.from('profiles').select('type').eq('id', user.id).single())()
+        supabase
+          .from('profiles')
+          .select('type')
+          .eq('id', user.id)
+          .is('deletedAt', null)
+          .single())()
     );
 
     const cateringLookup = prisma.cateringRequest.findFirst({

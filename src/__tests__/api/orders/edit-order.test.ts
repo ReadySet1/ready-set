@@ -111,6 +111,7 @@ describe('/api/orders/[order_number] PATCH API - Edit Order', () => {
       from: jest.fn().mockReturnValue({
         select: jest.fn().mockReturnValue({
           eq: jest.fn().mockReturnValue({
+            is: jest.fn().mockReturnThis(),
             single: jest.fn().mockResolvedValue({
               data: { type: 'ADMIN' },
               error: null,
@@ -132,6 +133,7 @@ describe('/api/orders/[order_number] PATCH API - Edit Order', () => {
       from: jest.fn().mockReturnValue({
         select: jest.fn().mockReturnValue({
           eq: jest.fn().mockReturnValue({
+            is: jest.fn().mockReturnThis(),
             single: jest.fn().mockResolvedValue({
               data: { type: 'CLIENT' },
               error: null,
@@ -243,6 +245,7 @@ describe('/api/orders/[order_number] PATCH API - Edit Order', () => {
         from: jest.fn().mockReturnValue({
           select: jest.fn().mockReturnValue({
             eq: jest.fn().mockReturnValue({
+              is: jest.fn().mockReturnThis(),
               single: jest.fn().mockResolvedValue({
                 data: { type: 'SUPER_ADMIN' },
                 error: null,
@@ -277,6 +280,7 @@ describe('/api/orders/[order_number] PATCH API - Edit Order', () => {
         from: jest.fn().mockReturnValue({
           select: jest.fn().mockReturnValue({
             eq: jest.fn().mockReturnValue({
+              is: jest.fn().mockReturnThis(),
               single: jest.fn().mockResolvedValue({
                 data: { type: 'HELPDESK' },
                 error: null,
@@ -710,6 +714,7 @@ describe('/api/orders/[order_number] PATCH API - Edit Order', () => {
         from: jest.fn().mockReturnValue({
           select: jest.fn().mockReturnValue({
             eq: jest.fn().mockReturnValue({
+              is: jest.fn().mockReturnThis(),
               single: jest.fn().mockResolvedValue({
                 data: { type: 'DRIVER' },
                 error: null,

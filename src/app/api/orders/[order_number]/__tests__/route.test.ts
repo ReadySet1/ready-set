@@ -168,6 +168,7 @@ const setupMocks = (orderOverrides = {}) => {
     from: jest.fn().mockReturnValue({
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
+      is: jest.fn().mockReturnThis(),
       single: jest.fn().mockResolvedValue({
         data: { type: 'ADMIN' },
         error: null,
@@ -475,8 +476,8 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
   describe('Status-changing PATCH authorization (IDOR)', () => {
     // Helper to mock the supabase auth client for a given caller. `userId` is the
     // authenticated user; `type` is their profile.type (drives the privileged
-    // check); the profiles select/eq/single chain mirrors how the route resolves
-    // the caller's role (supabase.from('profiles').select('type').eq('id', user.id).single()).
+    // check); the profiles select/eq/is/single chain mirrors how the route resolves
+    // the caller's role (supabase.from('profiles').select('type').eq('id', user.id).is('deletedAt', null).single()).
     const mockCaller = (userId: string, type: string) => {
       mockedCreateClient.mockResolvedValue({
         auth: {
@@ -488,6 +489,7 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
         from: jest.fn().mockReturnValue({
           select: jest.fn().mockReturnThis(),
           eq: jest.fn().mockReturnThis(),
+          is: jest.fn().mockReturnThis(),
           single: jest.fn().mockResolvedValue({
             data: { type },
             error: null,
@@ -527,6 +529,7 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
         from: jest.fn().mockReturnValue({
           select: jest.fn().mockReturnThis(),
           eq: jest.fn().mockReturnThis(),
+          is: jest.fn().mockReturnThis(),
           single: jest.fn().mockResolvedValue({
             data: null,
             error: { code: 'PGRST116', message: 'No rows' },
@@ -545,6 +548,70 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
       expect(mockedPrisma.cateringRequest.update).not.toHaveBeenCalled();
     });
 
+    it('answers a caller whose profile is soft-deleted the same as a caller without a profile', async () => {
+      // The profiles chain behaves like the table: the soft-deleted ADMIN row is
+      // returned unless the query filters on deletedAt, in which case no row matches.
+      const mockProfilesTable = (userId: string) => {
+        const filters: Array<[string, unknown]> = [];
+        const chain = {
+          select: jest.fn().mockReturnThis(),
+          eq: jest.fn().mockReturnThis(),
+          is: jest.fn((column: string, value: unknown) => {
+            filters.push([column, value]);
+            return chain;
+          }),
+          single: jest.fn(async () =>
+            filters.some(([column, value]) => column === 'deletedAt' && value === null)
+              ? { data: null, error: { code: 'PGRST116', message: 'No rows' } }
+              : { data: { type: 'ADMIN', deletedAt: '2026-01-01T00:00:00Z' }, error: null }
+          ),
+        };
+        mockedCreateClient.mockResolvedValue({
+          auth: {
+            getUser: jest.fn().mockResolvedValue({ data: { user: { id: userId } }, error: null }),
+          },
+          from: jest.fn().mockReturnValue(chain),
+        } as any);
+        return chain;
+      };
+      const mockNoProfile = (userId: string) => {
+        mockedCreateClient.mockResolvedValue({
+          auth: {
+            getUser: jest.fn().mockResolvedValue({ data: { user: { id: userId } }, error: null }),
+          },
+          from: jest.fn().mockReturnValue({
+            select: jest.fn().mockReturnThis(),
+            eq: jest.fn().mockReturnThis(),
+            is: jest.fn().mockReturnThis(),
+            single: jest.fn().mockResolvedValue({
+              data: null,
+              error: { code: 'PGRST116', message: 'No rows' },
+            }),
+          }),
+        } as any);
+      };
+      const { PATCH } = await importRoute();
+      const patchAs = async () => {
+        const response = await PATCH(createPatchRequest({ status: 'COMPLETED' }), {
+          params: Promise.resolve({ order_number: 'CAT-001' }),
+        });
+        return { status: response.status, body: await response.json() };
+      };
+
+      setupMocks({ status: 'IN_PROGRESS', driverStatus: 'ARRIVED_TO_CLIENT' });
+      mockNoProfile('no-profile-user-id');
+      const withoutProfile = await patchAs();
+
+      setupMocks({ status: 'IN_PROGRESS', driverStatus: 'ARRIVED_TO_CLIENT' });
+      const profilesTable = mockProfilesTable('soft-deleted-user-id');
+      const withSoftDeletedProfile = await patchAs();
+
+      expect(profilesTable.is).toHaveBeenCalledWith('deletedAt', null);
+      expect(withSoftDeletedProfile).toEqual(withoutProfile);
+      expect(withSoftDeletedProfile).toEqual({ status: 404, body: { message: 'Order not found' } });
+      expect(mockedPrisma.cateringRequest.update).not.toHaveBeenCalled();
+    });
+
     describe('when the caller profile lookup fails', () => {
       // A failed lookup (not "no row") must not be folded into the deny path,
       // and its 500 must not depend on whether the order exists.
@@ -559,6 +626,7 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
           from: jest.fn().mockReturnValue({
             select: jest.fn().mockReturnThis(),
             eq: jest.fn().mockReturnThis(),
+            is: jest.fn().mockReturnThis(),
             single: jest.fn().mockResolvedValue({
               data: null,
               error: { code: '57014', message: 'canceling statement due to statement timeout' },
@@ -859,6 +927,7 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
         from: jest.fn().mockReturnValue({
           select: jest.fn().mockReturnThis(),
           eq: jest.fn().mockReturnThis(),
+          is: jest.fn().mockReturnThis(),
           single: jest.fn().mockResolvedValue({
             data: { type },
             error: null,
@@ -919,6 +988,7 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
         from: jest.fn().mockReturnValue({
           select: jest.fn().mockReturnThis(),
           eq: jest.fn().mockReturnThis(),
+          is: jest.fn().mockReturnThis(),
           single: jest.fn().mockResolvedValue({
             data: { type },
             error: null,
@@ -1064,6 +1134,7 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
         from: jest.fn().mockReturnValue({
           select: jest.fn().mockReturnThis(),
           eq: jest.fn().mockReturnThis(),
+          is: jest.fn().mockReturnThis(),
           single: jest.fn().mockResolvedValue({
             data: { type },
             error: null,
@@ -1247,6 +1318,7 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
         from: jest.fn().mockReturnValue({
           select: jest.fn().mockReturnThis(),
           eq: jest.fn().mockReturnThis(),
+          is: jest.fn().mockReturnThis(),
           single: jest.fn().mockResolvedValue({
             data: { type },
             error: null,
@@ -1422,6 +1494,7 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
         from: jest.fn().mockReturnValue({
           select: jest.fn().mockReturnThis(),
           eq: jest.fn().mockReturnThis(),
+          is: jest.fn().mockReturnThis(),
           single: jest.fn().mockResolvedValue({
             data: { type },
             error: null,
@@ -1706,6 +1779,7 @@ describe('Orders API Route - Delivery Status Broadcast', () => {
         from: jest.fn().mockReturnValue({
           select: jest.fn().mockReturnThis(),
           eq: jest.fn().mockReturnThis(),
+          is: jest.fn().mockReturnThis(),
           single: jest.fn().mockResolvedValue({ data: { type }, error: null }),
         }),
       } as any);

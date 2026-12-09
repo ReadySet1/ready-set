@@ -88,7 +88,7 @@ const profileSingle = jest.fn();
 const supabase = {
   auth: { getUser: jest.fn() },
   from: jest.fn(() => ({
-    select: () => ({ eq: () => ({ single: profileSingle }) }),
+    select: () => ({ eq: () => ({ is: () => ({ single: profileSingle }) }) }),
   })),
 };
 
