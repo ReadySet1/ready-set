@@ -59,7 +59,8 @@ function signedOut() {
   mockGetUserRole.mockResolvedValue(null);
 }
 
-function cateringOrder(userId: string, driverIds: string[]) {
+/** Dispatch driver ids are listed newest first, as the route loads them. */
+function cateringOrder(userId: string, driverIds: (string | null)[]) {
   return {
     id: 'order-1',
     orderNumber: 'CATER-001',
@@ -112,19 +113,6 @@ describe('GET /api/orders/[order_number]/driver-location', () => {
       expect(mockQueryRaw).toHaveBeenCalledWith(expect.any(String), 'driver-1');
     });
 
-    it('returns the latest dispatch driver location to a driver on an earlier dispatch', async () => {
-      signIn('driver-old', UserType.DRIVER);
-      // Dispatches arrive newest first.
-      mockCateringFindFirst.mockResolvedValue(
-        cateringOrder('client-9', ['driver-new', 'driver-old']),
-      );
-
-      await expectSuccessResponse(await callRoute(), 200);
-
-      expect(mockQueryRaw).toHaveBeenCalledWith(expect.any(String), 'driver-new');
-      expect(mockQueryRaw).not.toHaveBeenCalledWith(expect.any(String), 'driver-old');
-    });
-
     it('returns the location of an on-demand order to its owner', async () => {
       signIn('client-1', UserType.CLIENT);
       mockCateringFindFirst.mockResolvedValue(null);
@@ -160,6 +148,15 @@ describe('GET /api/orders/[order_number]/driver-location', () => {
       await expectSameAsMissingOrder(await callRoute());
     });
 
+    it('returns the missing-order 404 to a driver on an earlier dispatch', async () => {
+      signIn('driver-old', UserType.DRIVER);
+      mockCateringFindFirst.mockResolvedValue(
+        cateringOrder('client-9', ['driver-new', 'driver-old']),
+      );
+
+      await expectSameAsMissingOrder(await callRoute());
+    });
+
     it('returns the missing-order 404 when the order does not exist', async () => {
       signIn('admin-1', UserType.ADMIN);
       mockCateringFindFirst.mockResolvedValue(null);
@@ -178,8 +175,64 @@ describe('GET /api/orders/[order_number]/driver-location', () => {
     });
   });
 
+  describe('latest dispatch without a driver', () => {
+    const orderWithUnassignedLatest = () =>
+      cateringOrder('client-1', [null, 'driver-old']);
+
+    it.each([
+      ['the order owner', 'client-1', UserType.CLIENT],
+      ['an ADMIN', 'admin-1', UserType.ADMIN],
+    ])('tells %s no driver is assigned', async (_label, id, role) => {
+      signIn(id, role);
+      mockCateringFindFirst.mockResolvedValue(orderWithUnassignedLatest());
+
+      const data = await expectSuccessResponse(await callRoute(), 200);
+
+      expect(data.driverLocation).toBeNull();
+      expect(data.message).toBe('No driver assigned to this order');
+      expect(mockQueryRaw).not.toHaveBeenCalled();
+    });
+
+    it('returns the missing-order 404 to a driver on an earlier dispatch', async () => {
+      signIn('driver-old', UserType.DRIVER);
+      mockCateringFindFirst.mockResolvedValue(orderWithUnassignedLatest());
+
+      const response = await callRoute();
+
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual(ORDER_NOT_FOUND);
+      expect(mockQueryRaw).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('location lookup', () => {
+    beforeEach(() => {
+      signIn('admin-1', UserType.ADMIN);
+      mockCateringFindFirst.mockResolvedValue(cateringOrder('client-9', ['driver-1']));
+    });
+
+    it('falls back to the user_id lookup when no driver matches by profile_id', async () => {
+      mockQueryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([LOCATION_ROW]);
+
+      const data = await expectSuccessResponse(await callRoute(), 200);
+
+      expect(data.driverLocation).toMatchObject({ lat: 37.77, lng: -122.42 });
+      expect(mockQueryRaw).toHaveBeenCalledTimes(2);
+      expect(mockQueryRaw).toHaveBeenNthCalledWith(1, expect.any(String), 'driver-1');
+      expect(mockQueryRaw).toHaveBeenNthCalledWith(2, expect.any(String), 'driver-1');
+    });
+
+    it('returns a null location when neither lookup finds the driver', async () => {
+      mockQueryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+
+      const data = await expectSuccessResponse(await callRoute(), 200);
+
+      expect(data.driverLocation).toBeNull();
+    });
+  });
+
   describe('order lookup', () => {
-    it('excludes deleted orders and loads every dispatch, newest first', async () => {
+    it('excludes deleted orders and loads only the latest dispatch', async () => {
       signIn('admin-1', UserType.ADMIN);
       mockCateringFindFirst.mockResolvedValue(null);
       mockOnDemandFindFirst.mockResolvedValue(null);
@@ -191,7 +244,7 @@ describe('GET /api/orders/[order_number]/driver-location', () => {
         const [args] = findFirst.mock.calls[0];
         expect(args.where).toMatchObject({ orderNumber: 'CATER-001', deletedAt: null });
         expect(args.select.dispatches.orderBy).toEqual({ createdAt: 'desc' });
-        expect(args.select.dispatches).not.toHaveProperty('take');
+        expect(args.select.dispatches.take).toBe(1);
       }
     });
   });

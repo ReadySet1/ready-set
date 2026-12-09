@@ -7,7 +7,7 @@ import { canReadOrder } from "@/lib/orders/order-read-access";
  * GET /api/orders/[order_number]/driver-location
  *
  * Returns the current location of the driver on the order's latest dispatch.
- * Readable by staff, the order's owner, or a driver assigned to the order;
+ * Readable by staff, the order's owner, or the driver on the latest dispatch;
  * other callers get the same 404 as a missing order.
  */
 export async function GET(
@@ -29,8 +29,8 @@ export async function GET(
 
     const orderNumber = decodeURIComponent(resolvedParams.order_number);
 
-    // Find the order with every dispatch, newest first: all assigned drivers
-    // count for read access, and the latest dispatch is the one tracked.
+    // Load only the latest dispatch: its driver is the one tracked and the
+    // only driver who may read this location.
     // Try catering first
     let order = await prisma.cateringRequest.findFirst({
       where: {
@@ -48,6 +48,7 @@ export async function GET(
           orderBy: {
             createdAt: 'desc',
           },
+          take: 1,
         },
       },
     });
@@ -70,20 +71,21 @@ export async function GET(
             orderBy: {
               createdAt: 'desc',
             },
+            take: 1,
           },
         },
       });
     }
 
-    // Staff, owner or assigned driver only. Others get the same 404 as a
-    // missing order so order numbers can't be probed.
+    // Staff, owner or the latest dispatch's driver only. Others get the same
+    // 404 as a missing order so order numbers can't be probed.
     if (
       !order ||
       !canReadOrder({
         callerId: user.id,
         callerType: user.type,
         orderUserId: order.userId,
-        assignedDriverIds: order.dispatches.map((d) => d.driverId),
+        assignedDriverIds: [order.dispatches[0]?.driverId],
       })
     ) {
       return NextResponse.json(
