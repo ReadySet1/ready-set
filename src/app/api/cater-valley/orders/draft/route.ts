@@ -14,10 +14,11 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
-import { calculatePickupTime, isDeliveryTimeAvailable } from '@/lib/services/pricingService';
+import { isDeliveryTimeAvailable } from '@/lib/services/pricingService';
+import { syncPartnerManifest } from '@/lib/services/partner-manifest';
+import { runAfterResponse } from '@/lib/api/after-response';
 import { enforcePartnerBodyPolicy, readJsonBody } from '@/lib/security/body-size-limit';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
 import {
@@ -32,41 +33,16 @@ import {
   buildOrderGuid,
   ensurePartnerSystemUser,
   calculateCaterValleyPricing,
+  DraftOrderSchema,
+  resolvePickupTime,
+  buildPickupNotes,
+  partnerOrderDetails,
+  stripUnsupportedOrderFields,
   type PricingCalculationResult,
 } from '@/app/api/cater-valley/_lib';
 
-// Validation schema — same shape across all partners. The contract is
-// fixed by the API spec; partner identity comes from headers, not body.
-const DraftOrderSchema = z.object({
-  orderCode: z.string().min(1, 'Order code is required'),
-  deliveryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid date format (YYYY-MM-DD)'),
-  deliveryTime: z.string().regex(/^\d{2}:\d{2}$/, 'Invalid time format (HH:MM)'),
-  totalItem: z.number().int().min(1, 'At least 1 item required'),
-  priceTotal: z.number().min(0, 'Price must be non-negative'),
-  pickupLocation: z.object({
-    name: z.string().min(1, 'Pickup location name is required'),
-    address: z.string().min(1, 'Pickup address is required'),
-    city: z.string().min(1, 'Pickup city is required'),
-    state: z.string().min(2, 'Pickup state is required'),
-    zip: z.string().optional(),
-    phone: z.string().optional(),
-  }),
-  dropOffLocation: z.object({
-    name: z.string().min(1, 'Drop-off location name is required'),
-    address: z.string().min(1, 'Drop-off address is required'),
-    city: z.string().min(1, 'Drop-off city is required'),
-    state: z.string().min(2, 'Drop-off state is required'),
-    zip: z.string().optional(),
-    instructions: z.string().optional(),
-    recipient: z.object({
-      name: z.string().min(1, 'Recipient name is required'),
-      phone: z.string().min(10, 'Valid phone number is required'),
-    }),
-  }),
-  metadata: z.record(z.string(), z.unknown()).optional(),
-});
-
-type DraftOrderRequest = z.infer<typeof DraftOrderSchema>;
+// Validation schema — same shape across all partners, shared with /update
+// (see _lib/order-schema.ts). Partner identity comes from headers, not body.
 
 interface DraftOrderResponse {
   id: string;
@@ -111,7 +87,9 @@ export async function POST(request: NextRequest) {
     // (a chunked body has no Content-Length to check up front).
     const read = await readJsonBody(request);
     if (!read.ok) return read.response;
-    const requestBody = read.body as DraftOrderRequest;
+    // Partners without the v0.5 order fields (CaterValley) keep their old
+    // behavior: those inputs are dropped before validation.
+    const requestBody = stripUnsupportedOrderFields(read.body, partner.slug);
 
     const validationResult = DraftOrderSchema.safeParse(requestBody);
     if (!validationResult.success) {
@@ -138,6 +116,18 @@ export async function POST(request: NextRequest) {
         { status: 422 }
       );
     }
+
+    // 3a. Agreed pickup time (optional): must be earlier than the delivery.
+    //     Without it the default of delivery − 45 min applies.
+    const pickup = resolvePickupTime(
+      validatedData.deliveryDate,
+      validatedData.deliveryTime,
+      validatedData.pickupTime
+    );
+    if (!pickup.ok) {
+      return NextResponse.json({ status: 'ERROR', message: pickup.message }, { status: 422 });
+    }
+    const pickupTime = pickup.pickupTime;
 
     // 4. Fast-path duplicate check (also catches soft-deleted orders to
     //    prevent resurrection by partner retry). Note: this is a UX
@@ -199,7 +189,7 @@ export async function POST(request: NextRequest) {
     const deliveryDateTime = new Date(
       localTimeToUtc(validatedData.deliveryDate, validatedData.deliveryTime)
     );
-    const pickupTime = calculatePickupTime(validatedData.deliveryDate, validatedData.deliveryTime);
+    const details = partnerOrderDetails(validatedData);
 
     let draftOrder;
     try {
@@ -222,7 +212,7 @@ export async function POST(request: NextRequest) {
             pickupDateTime: new Date(pickupTime),
             arrivalDateTime: deliveryDateTime,
             clientAttention: validatedData.dropOffLocation.recipient.name,
-            pickupNotes: `${partner.displayName} Order - Pickup from: ${validatedData.pickupLocation.name}`,
+            pickupNotes: buildPickupNotes(partner.displayName, validatedData.pickupLocation),
             specialNotes: usedFallbackDistance
               ? `${validatedData.dropOffLocation.instructions || ''}\n[FALLBACK DISTANCE: ${distance}mi - Manual review needed]`.trim()
               : validatedData.dropOffLocation.instructions || '',
@@ -230,6 +220,10 @@ export async function POST(request: NextRequest) {
             deliveryCost: pricingResult.deliveryFee,
             deliveryDistance: distance,
             guid: buildOrderGuid(validatedData.orderCode, partner),
+            driverCheckInCode: details.driverCheckInCode,
+            driverCheckInPhone: details.driverCheckInPhone,
+            ...(details.partnerItems ? { partnerItems: details.partnerItems } : {}),
+            manifestUrl: validatedData.manifestUrl ?? null,
           },
           include: {
             pickupAddress: true,
@@ -257,6 +251,17 @@ export async function POST(request: NextRequest) {
         });
       }
       throw error;
+    }
+
+    // 8. Keep our own copy of the manifest PDF. Runs after the response so
+    //    the partner never waits on (or fails because of) the download; the
+    //    URL stays on the order for a retry on update or confirm.
+    const manifestUrl = validatedData.manifestUrl;
+    if (manifestUrl) {
+      const orderId = draftOrder.id;
+      runAfterResponse('partner-manifest', () =>
+        syncPartnerManifest({ orderId, sourceUrl: manifestUrl })
+      );
     }
 
     // 9. Return success response

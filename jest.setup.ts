@@ -573,6 +573,10 @@ jest.mock('@prisma/client', () => ({
     },
     defineExtension: (ext: any) => ext,
     getExtensionContext: (ctx: any) => ctx,
+    // Null sentinels for Json columns, so tests can assert "cleared" vs "untouched".
+    DbNull: Object.freeze({ prismaNull: 'DbNull' }),
+    JsonNull: Object.freeze({ prismaNull: 'JsonNull' }),
+    AnyNull: Object.freeze({ prismaNull: 'AnyNull' }),
   },
 }));
 

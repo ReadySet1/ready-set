@@ -1,6 +1,10 @@
 // src/__tests__/lib/security/ssrf-guard.test.ts
 
-import { checkOutboundUrl, assertSafeOutboundUrl } from '@/lib/security/ssrf-guard';
+import {
+  checkOutboundUrl,
+  assertSafeOutboundUrl,
+  isPrivateAddress,
+} from '@/lib/security/ssrf-guard';
 
 describe('checkOutboundUrl', () => {
   const ORIGINAL_ENV = process.env.NODE_ENV;
@@ -114,5 +118,72 @@ describe('checkOutboundUrl', () => {
     it('does not throw on safe URLs', () => {
       expect(() => assertSafeOutboundUrl('https://api.catervalley.com/')).not.toThrow();
     });
+  });
+});
+
+describe('isPrivateAddress (resolved DNS answers)', () => {
+  it.each(['127.0.0.1', '10.1.2.3', '172.20.0.5', '192.168.0.10', '169.254.169.254', '0.0.0.0', '::1', '::', 'fd00::1', 'fe80::1', '::ffff:10.0.0.1'])(
+    'flags %s as private',
+    (ip) => {
+      expect(isPrivateAddress(ip)).toBe(true);
+    },
+  );
+
+  it.each(['8.8.8.8', '172.32.0.1', '2606:4700:4700::1111'])('treats %s as public', (ip) => {
+    expect(isPrivateAddress(ip)).toBe(false);
+  });
+});
+
+describe('reserved and special-purpose ranges', () => {
+  it.each([
+    ['192.0.0.0/24 (IETF protocol assignments)', '192.0.0.8'],
+    ['198.18.0.0/15 (benchmarking)', '198.18.0.1'],
+    ['198.18.0.0/15 upper half', '198.19.255.254'],
+    ['224.0.0.0/4 (multicast)', '224.0.0.1'],
+    ['multicast upper end', '239.255.255.250'],
+    ['240.0.0.0/4 (reserved)', '240.0.0.1'],
+    ['broadcast', '255.255.255.255'],
+  ])('blocks IPv4 %s', (_label, ip) => {
+    expect(isPrivateAddress(ip)).toBe(true);
+    expect(checkOutboundUrl(`https://${ip}/`).ok).toBe(false);
+  });
+
+  it.each(['192.0.1.1', '198.17.255.255', '198.20.0.1', '223.255.255.254'])(
+    'keeps the neighbouring public IPv4 %s open',
+    (ip) => {
+      expect(isPrivateAddress(ip)).toBe(false);
+    },
+  );
+
+  it.each([
+    ['fe80::/10 start', 'fe80::1'],
+    ['fe80::/10 beyond the fe80: prefix', 'fe90::1'],
+    ['fe80::/10 end', 'febf:ffff::1'],
+    ['fec0::/10 (site-local)', 'fec0::1'],
+    ['fec0::/10 end', 'feff::1'],
+    ['64:ff9b::/96 (NAT64)', '64:ff9b::808:808'],
+    ['64:ff9b:1::/48 (local-use NAT64, RFC 8215)', '64:ff9b:1::a00:1'],
+    ['64:ff9b:1::/48 end', '64:ff9b:1:ffff:ffff:ffff:ffff:ffff'],
+    ['2001::/32 (Teredo)', '2001:0:4136:e378:8000:63bf:3fff:fdd2'],
+    ['2001::/32 start', '2001::'],
+    ['2002::/16 embedding 10.0.0.1', '2002:a00:1::1'],
+    ['2002::/16 embedding 127.0.0.1', '2002:7f00:1::'],
+    ['ff00::/8 (multicast)', 'ff02::1'],
+    ['ff00::/8 start', 'ff00::'],
+  ])('blocks IPv6 %s', (_label, ip) => {
+    expect(isPrivateAddress(ip)).toBe(true);
+    expect(checkOutboundUrl(`https://[${ip}]/`).ok).toBe(false);
+  });
+
+  it.each(['2002:808:808::1', '2001:4860:4860::8888', '2001:200::1', 'fe7f::1'])(
+    'keeps the public IPv6 %s open',
+    (ip) => {
+      expect(isPrivateAddress(ip)).toBe(false);
+    },
+  );
+
+  it('does not mistake a hostname that starts with fc/fd/fe for an IPv6 address', () => {
+    expect(checkOutboundUrl('https://fcbarcelona.com/').ok).toBe(true);
+    expect(checkOutboundUrl('https://fd-files.example.com/').ok).toBe(true);
   });
 });

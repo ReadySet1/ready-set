@@ -38,6 +38,12 @@ import { DriverReturnSheet } from "@/components/Driver/ui/DriverReturnSheet";
 import { ReturnDeclinedNotice } from "@/components/Driver/ui/ReturnDeclinedNotice";
 import { DriverSignatureSheet } from "@/components/Driver/ui/DriverSignatureSheet";
 import { NavigateButton } from "@/components/Driver/ui/NavigateButton";
+import { DriverCheckInCard, DriverItemsCard } from "@/components/Driver/ui/PartnerOrderCards";
+import {
+  PARTNER_MANIFEST_CATEGORY,
+  currentManifestFileUrl,
+  parsePartnerItems,
+} from "@/types/partner-order";
 import { addressQuery } from "@/lib/driver-navigation";
 import { orderTimezone } from "@/lib/utils/address-timezone";
 import { useDriverTracking } from "@/contexts/DriverTrackingContext";
@@ -144,6 +150,10 @@ interface DriverOrder {
   fileUploads?: Array<{ category?: string | null } | null> | null;
   /** Recipient name recorded at completion (deliveries.delivery_received_by). */
   deliveryReceivedBy?: string | null;
+  /** Partner orders (contract v0.5): check-in code + number, manifest lines. */
+  driverCheckInCode?: string | null;
+  driverCheckInPhone?: string | null;
+  partnerItems?: unknown;
 }
 
 /** Map each lifecycle stage to the deliveryTimestamps field that records it. */
@@ -387,6 +397,43 @@ export function DriverDeliveryDetail({ orderNumber }: DriverDeliveryDetailProps)
       cancelled = true;
     };
   }, [isCompleted, orderNumber, getValidSession]);
+
+  // Partner manifest PDF. Like the POD photos, the stored fileUrl points into
+  // a private bucket, so read the signed URL from the files route — only
+  // when the order actually has a manifest copy. Non-fatal: no URL, no link.
+  const hasManifest = !!order?.fileUploads?.some(
+    (f) => f?.category === PARTNER_MANIFEST_CATEGORY,
+  );
+  const [manifestUrl, setManifestUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!hasManifest || !orderNumber) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const session = await getValidSession();
+        const res = await fetch(
+          `/api/orders/${encodeURIComponent(orderNumber)}/files`,
+          {
+            credentials: "include",
+            headers: session
+              ? { Authorization: `Bearer ${session.access_token}` }
+              : undefined,
+          },
+        );
+        if (!res.ok) return;
+        const files = (await res.json()) as unknown;
+        if (!Array.isArray(files)) return;
+        // Only a copy of the order's current link; never one of an older link.
+        const manifest = currentManifestFileUrl(files);
+        if (!cancelled && manifest) setManifestUrl(manifest);
+      } catch {
+        /* best-effort — the link simply stays hidden */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [hasManifest, orderNumber, getValidSession]);
 
   /** PATCH driverStatus (and order status on COMPLETED), then refresh. */
   const advanceStatus = useCallback(
@@ -703,6 +750,7 @@ export function DriverDeliveryDetail({ orderNumber }: DriverDeliveryDetailProps)
     (order.pickupAddress?.isRestaurant ? "Restaurant" : "Pickup");
   const pickupLines = formatAddressLines(order.pickupAddress);
   const deliveryLines = formatAddressLines(order.deliveryAddress);
+  const partnerItems = parsePartnerItems(order.partnerItems);
   const pickupQuery = addressQuery(order.pickupAddress);
   const deliveryQuery = addressQuery(order.deliveryAddress);
 
@@ -784,6 +832,11 @@ export function DriverDeliveryDetail({ orderNumber }: DriverDeliveryDetailProps)
         <StatusTimeline status={order.driverStatus} timestamps={timestamps} />
       </DriverCard>
 
+      {/* Partner check-in (CaterCow): code the driver texts on the way */}
+      {order.driverCheckInCode && order.driverCheckInPhone ? (
+        <DriverCheckInCard code={order.driverCheckInCode} phone={order.driverCheckInPhone} />
+      ) : null}
+
       {/* Pickup */}
       <DriverCard className="flex flex-col gap-2.5">
         <div className="flex items-center gap-2">
@@ -817,7 +870,7 @@ export function DriverDeliveryDetail({ orderNumber }: DriverDeliveryDetailProps)
         {order.pickupNotes ? (
           <div className="flex items-start gap-1.5 rounded-xl bg-driver-surface-alt px-3 py-2 text-[12.5px] font-medium text-driver-muted">
             <StickyNote className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span>{order.pickupNotes}</span>
+            <span className="whitespace-pre-line">{order.pickupNotes}</span>
           </div>
         ) : null}
         {pickupQuery ? (
@@ -828,6 +881,11 @@ export function DriverDeliveryDetail({ orderNumber }: DriverDeliveryDetailProps)
           />
         ) : null}
       </DriverCard>
+
+      {/* Manifest lines to check at pickup + the manifest PDF */}
+      {partnerItems.length > 0 || manifestUrl ? (
+        <DriverItemsCard items={partnerItems} manifestUrl={manifestUrl} />
+      ) : null}
 
       {/* Drop-off */}
       <DriverCard className="flex flex-col gap-2.5">

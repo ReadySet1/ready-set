@@ -330,3 +330,47 @@ describe("SingleOrder proof-of-delivery card", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe("SingleOrder partner manifest", () => {
+  const CURRENT_LINK = "https://files.catercow.com/manifests/b.pdf";
+  const manifestCopy = (id: string, isCurrentManifest: boolean) => ({
+    id,
+    fileName: "manifest.pdf",
+    fileType: "application/pdf",
+    fileSize: 100,
+    fileUrl: `https://signed/${id}.pdf`,
+    category: "partner-manifest",
+    isCurrentManifest,
+    uploadedAt: "2026-12-08T17:00:00Z",
+    updatedAt: null,
+  });
+  const serve = (files: unknown[]) =>
+    mockFetch.mockImplementation((url: string) => {
+      if (url.includes("?include=dispatch.driver")) {
+        return jsonResponse(cateringOrder({ manifestUrl: CURRENT_LINK }));
+      }
+      if (url.includes("/files")) return jsonResponse(files);
+      return jsonResponse([]);
+    });
+
+  it("does not link a stored copy of an older link; falls back to the partner link", async () => {
+    // A replace whose download failed: only the copy of the old link is stored.
+    serve([manifestCopy("stale-copy", false)]);
+    renderPage();
+
+    expect(await screen.findByText("Stored copy unavailable.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /open partner manifest/i })).toHaveAttribute(
+      "href",
+      CURRENT_LINK,
+    );
+    expect(document.querySelector('a[href="https://signed/stale-copy.pdf"]')).toBeNull();
+  });
+
+  it("links the stored copy of the current link", async () => {
+    serve([manifestCopy("stale-copy", false), manifestCopy("current-copy", true)]);
+    renderPage();
+
+    const link = await screen.findByRole("link", { name: "Open manifest (PDF)" });
+    expect(link).toHaveAttribute("href", "https://signed/current-copy.pdf");
+  });
+});
