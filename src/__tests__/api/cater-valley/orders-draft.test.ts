@@ -2,6 +2,7 @@
 
 import { POST } from '@/app/api/cater-valley/orders/draft/route';
 import { prisma } from '@/lib/db/prisma';
+import { syncPartnerManifest } from '@/lib/services/partner-manifest';
 import { notifyOrderCreated } from '@/services/orders/notifyOrderCreated';
 import * as pricingService from '@/lib/services/pricingService';
 import * as pricingHelper from '@/app/api/cater-valley/_lib/pricing-helper';
@@ -43,6 +44,10 @@ jest.mock('@/app/api/cater-valley/_lib/pricing-helper', () => ({
 }));
 
 jest.mock('@/services/orders/notifyOrderCreated');
+
+jest.mock('@/lib/services/partner-manifest', () => ({
+  syncPartnerManifest: jest.fn(async () => ({ status: 'stored', fileId: 'file-1' })),
+}));
 
 jest.mock('@/lib/utils/timezone', () => ({
   localTimeToUtc: jest.fn((date: string, time: string) => `${date}T${time}:00Z`),
@@ -783,6 +788,39 @@ describe('POST /api/cater-valley/orders/draft - Create Draft Order', () => {
       expect((prisma.cateringRequest.create as jest.Mock).mock.calls.length).toBe(
         createCallCountAfterFirst
       );
+    });
+  });
+
+  describe('CaterValley ignores the CaterCow-only fields (contract v0.5)', () => {
+    it('accepts its legacy items/pickupTime payload unchanged: no items stored, pickup = delivery − 45', async () => {
+      const body = {
+        ...validOrderData,
+        pickupTime: '13:00',
+        pickupLocation: { ...validOrderData.pickupLocation, instructions: 'Back door' },
+        dropOffLocation: { ...validOrderData.dropOffLocation, unit: 'Suite 9' },
+        driverCheckIn: { code: 'X', phone: 'none' },
+        items: [{ name: 'Napkins', quantity: 0, price: 0 }],
+        manifestUrl: 'http://catervalley.example/manifest.pdf',
+      };
+      const request = new Request('http://localhost:3000/api/cater-valley/orders/draft', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': 'test-api-key', partner: 'catervalley' },
+        body: JSON.stringify(body),
+      });
+
+      const response = await POST(request);
+      const data = await expectSuccessResponse(response, 201);
+
+      expect(data.estimatedPickupTime).toBe('2025-10-25T13:15:00Z');
+      expect(pricingService.calculatePickupTime).toHaveBeenCalledWith('2025-10-25', '14:00');
+      const saved = (prisma.cateringRequest.create as jest.Mock).mock.calls[0][0].data;
+      expect(saved.pickupDateTime).toEqual(new Date('2025-10-25T13:15:00Z'));
+      expect(saved).not.toHaveProperty('partnerItems');
+      expect(saved.driverCheckInCode).toBeNull();
+      expect(saved.pickupNotes).toBe('CaterValley Order - Pickup from: Test Restaurant');
+      const streets2 = (prisma.address.create as jest.Mock).mock.calls.map((c) => c[0].data.street2);
+      expect(streets2).toEqual([null, null]);
+      expect(syncPartnerManifest).not.toHaveBeenCalled();
     });
   });
 });

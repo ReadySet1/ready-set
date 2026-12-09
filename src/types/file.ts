@@ -9,6 +9,8 @@ export interface FileUpload {
     entityType: string;
     entityId: string;
     category?: string;
+    /** partner-manifest rows only: true for the copy of the order's current link. */
+    isCurrentManifest?: boolean;
     uploadedAt: Date;
     updatedAt: Date;
     userId?: string;
