@@ -18,6 +18,8 @@ export interface LocationData {
   zip?: string;
   phone?: string;
   instructions?: string;
+  /** Unit, suite or floor. Stored in `addresses.street2`. */
+  unit?: string;
   recipient?: {
     name: string;
     phone: string;
@@ -40,6 +42,12 @@ export function extractZipFromAddress(address: string): string {
  * Creates or finds an address in the database.
  * Tries to find an existing match first, creates a new row if none exists.
  *
+ * The unit (street2) is part of the match: an order for "Floor 3" never
+ * reuses the row of an order for "Floor 5" at the same street address, and
+ * an order without a unit only reuses a row without one. Address rows are
+ * shared between orders, so matching without it would show one order's
+ * unit on another order's driver screen.
+ *
  * @param location - Location data containing address details
  * @param executor - Optional Prisma client/transaction client. Defaults to the
  *   global client. Pass `tx` so the lookup-or-create participates in the
@@ -52,13 +60,16 @@ export async function ensureAddress(
 ): Promise<{ id: string }> {
   const zipCode = location.zip || extractZipFromAddress(location.address);
   const state = normalizeStateCode(location.state);
+  const street2 = location.unit?.trim() || null;
 
   const existingAddress = await executor.address.findFirst({
     where: {
       street1: location.address,
+      street2,
       city: location.city,
       state,
       zip: zipCode,
+      deletedAt: null,
     },
     select: { id: true },
   });
@@ -70,6 +81,7 @@ export async function ensureAddress(
   return executor.address.create({
     data: {
       street1: location.address,
+      street2,
       city: location.city,
       state,
       zip: zipCode,

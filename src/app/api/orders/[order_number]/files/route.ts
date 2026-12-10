@@ -8,6 +8,8 @@ import { mergeSignedUrlMaps, splitFilePathsByBucket } from '@/utils/file-bucket-
 import { DEFAULT_SIGNED_URL_EXPIRATION } from '@/config/file-config';
 import { prisma } from '@/utils/prismaDB';
 import { canReadOrder } from '@/lib/orders/order-read-access';
+import { PARTNER_MANIFEST_CATEGORY } from '@/types/partner-order';
+import { isCopyOfLink } from '@/lib/services/partner-manifest';
 
 
 export async function GET(
@@ -57,7 +59,7 @@ export async function GET(
         },
         deletedAt: null,
       },
-      select: orderSelect,
+      select: { ...orderSelect, manifestUrl: true },
     });
 
     // Try to fetch the on-demand request if catering request not found
@@ -149,16 +151,25 @@ export async function GET(
     ]);
     const signedUrlMap = mergeSignedUrlMaps(defaultUrls, podUrls);
 
+    // Partner manifest copies say whether they hold the order's current link.
+    // After a failed replace the copy of the old link is still stored, and
+    // only the current one may be shown as the order's manifest.
+    const manifestUrl = cateringRequest?.manifestUrl ?? null;
+    const markManifest = <T extends { category: string | null; filePath: string | null }>(file: T) =>
+      file.category === PARTNER_MANIFEST_CATEGORY
+        ? { ...file, isCurrentManifest: isCopyOfLink(file.filePath, manifestUrl) }
+        : file;
+
     // Map signed URLs back to files
     const filesWithSignedUrls = files.map(file => {
       if (file.filePath && signedUrlMap.has(file.filePath)) {
-        return {
+        return markManifest({
           ...file,
           fileUrl: signedUrlMap.get(file.filePath)
-        };
+        });
       }
       // Return original file if no filePath or signed URL generation failed
-      return file;
+      return markManifest(file);
     });
 
     return NextResponse.json(filesWithSignedUrls);

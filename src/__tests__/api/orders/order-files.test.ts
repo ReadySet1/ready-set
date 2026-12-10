@@ -1,5 +1,6 @@
 // src/__tests__/api/orders/order-files.test.ts
 
+import { createHash } from 'node:crypto';
 import { GET } from '@/app/api/orders/[order_number]/files/route';
 import { prisma } from '@/utils/prismaDB';
 import { createClient } from '@/utils/supabase/server';
@@ -30,6 +31,15 @@ jest.mock('@/utils/prismaDB', () => ({
 
 jest.mock('@/utils/supabase/server', () => ({
   createClient: jest.fn(),
+}));
+
+// Signs every path as `signed:<path>` so a file's fileUrl shows it was signed.
+jest.mock('@/lib/signed-url-cache', () => ({
+  getSignedUrlCache: () => ({
+    getBatchSignedUrls: jest.fn(async (_bucket: string, paths: string[]) =>
+      new Map(paths.map((path) => [path, `signed:${path}`])),
+    ),
+  }),
 }));
 
 // The route authenticates through the real `withAuth()` middleware, which
@@ -603,6 +613,70 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
         },
         take: 100,
       });
+    });
+  });
+
+  describe('📎 Partner manifest copies', () => {
+    const LINK_A = 'https://files.catercow.com/manifests/a.pdf';
+    const LINK_B = 'https://files.catercow.com/manifests/b.pdf';
+    /** Storage path of a stored copy of `link`, as partner-manifest.ts names it. */
+    const copyOf = (link: string, ts: number) =>
+      `catering/order-1/manifest-${createHash('sha256').update(link).digest('hex').slice(0, 16)}-${ts}.pdf`;
+
+    function manifestFile(id: string, filePath: string) {
+      return { id, fileName: 'manifest.pdf', category: 'partner-manifest', filePath, cateringRequestId: 'order-1' };
+    }
+
+    async function fetchFiles(manifestUrl: string | null, files: unknown[]) {
+      signInViaCookie('admin-456', UserType.ADMIN);
+      (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
+        id: 'order-1',
+        userId: 'user-123',
+        manifestUrl,
+        dispatches: [],
+      });
+      (prisma.fileUpload.findMany as jest.Mock).mockResolvedValue(files);
+      const request = createGetRequest('http://localhost:3000/api/orders/CC-001/files');
+      const response = await GET(request, { params: Promise.resolve({ order_number: 'CC-001' }) });
+      return expectSuccessResponse(response, 200);
+    }
+
+    it('reads the order link alongside the id and owner', async () => {
+      await fetchFiles(LINK_B, []);
+      expect(prisma.cateringRequest.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ select: {
+          id: true,
+          userId: true,
+          dispatches: { select: { driverId: true } },
+          manifestUrl: true,
+        } }),
+      );
+    });
+
+    it('marks only the copy of the current link as the current manifest', async () => {
+      const data = await fetchFiles(LINK_B, [
+        manifestFile('copy-a', copyOf(LINK_A, 2)),
+        manifestFile('copy-b', copyOf(LINK_B, 1)),
+        { id: 'file-9', category: 'catering-order', filePath: 'catering/order-1/menu.pdf', cateringRequestId: 'order-1' },
+      ]);
+
+      const byId = Object.fromEntries(data.map((f: { id: string }) => [f.id, f]));
+      expect(byId['copy-a'].isCurrentManifest).toBe(false);
+      expect(byId['copy-b'].isCurrentManifest).toBe(true);
+      expect(byId['copy-b'].fileUrl).toBe(`signed:${copyOf(LINK_B, 1)}`);
+      // Other categories keep their shape.
+      expect(byId['file-9']).not.toHaveProperty('isCurrentManifest');
+      expect(byId['file-9'].fileUrl).toBe('signed:catering/order-1/menu.pdf');
+    });
+
+    it('marks a stale copy as not current when the new link was never stored', async () => {
+      const data = await fetchFiles(LINK_B, [manifestFile('copy-a', copyOf(LINK_A, 1))]);
+      expect(data[0].isCurrentManifest).toBe(false);
+    });
+
+    it('marks no copy as current when the order has no link', async () => {
+      const data = await fetchFiles(null, [manifestFile('copy-a', copyOf(LINK_A, 1))]);
+      expect(data[0].isCurrentManifest).toBe(false);
     });
   });
 });

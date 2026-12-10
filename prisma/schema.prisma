@@ -298,6 +298,13 @@ model CateringRequest {
   deletionReason    String?
   archivedAt        DateTime?        @map("archived_at") @db.Timestamptz(6)
   archiveBatchId    String?          @map("archive_batch_id") @db.Uuid
+  /// Partner orders (contract v0.5): code the driver texts on the way, and the number to text it to.
+  driverCheckInCode  String?         @map("driver_check_in_code")
+  driverCheckInPhone String?         @map("driver_check_in_phone")
+  /// Partner orders: manifest lines as sent, `[{ quantity, name }]`. Drivers check them at pickup.
+  partnerItems      Json?            @map("partner_items")
+  /// Partner orders: source link of the manifest PDF. Our stored copy is a FileUpload with category 'partner-manifest'.
+  manifestUrl       String?          @map("manifest_url")
   deliveryAddress   Address          @relation("CateringDelivery", fields: [deliveryAddressId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   pickupAddress     Address          @relation("CateringPickup", fields: [pickupAddressId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   pricingTier       PricingTier?     @relation(fields: [pricingTierId], references: [id], onDelete: NoAction, onUpdate: NoAction)

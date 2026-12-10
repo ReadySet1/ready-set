@@ -30,3 +30,22 @@ export async function getRequestUser(request: HasHeaders): Promise<User | null> 
   const { data } = await supabase.auth.getUser();
   return data.user;
 }
+
+/**
+ * Resolve the authenticated user of a route-handler request from exactly one
+ * transport: the `Authorization: Bearer` token when one is sent, otherwise the
+ * session cookies (including when the Authorization header is not a Bearer
+ * token). A rejected token resolves to null; the cookies are not tried.
+ */
+export async function getRequestUserWithoutFallback(
+  request: HasHeaders
+): Promise<User | null> {
+  const supabase = await createClient();
+
+  const authHeader = request.headers.get('authorization');
+  const { data, error } = authHeader?.startsWith('Bearer ')
+    ? await supabase.auth.getUser(authHeader.slice('Bearer '.length))
+    : await supabase.auth.getUser();
+
+  return error ? null : data.user;
+}

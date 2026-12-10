@@ -20,6 +20,8 @@ import {
   isPartnerOrder,
   CONFIRMED_HISTORY_STATUS,
 } from '@/app/api/cater-valley/_lib';
+import { isCopyOfLink } from '@/lib/services/partner-manifest';
+import { PARTNER_MANIFEST_CATEGORY } from '@/types/partner-order';
 
 const HISTORY_LIMIT = 10;
 
@@ -53,6 +55,12 @@ export async function GET(
         statusHistory: {
           orderBy: { createdAt: 'desc' },
           take: HISTORY_LIMIT,
+        },
+        // Only whether a copy of the current link exists; the file itself
+        // stays internal. Paths only: each one names the link it came from.
+        fileUploads: {
+          where: { category: PARTNER_MANIFEST_CATEGORY },
+          select: { filePath: true },
         },
       },
     });
@@ -95,6 +103,12 @@ export async function GET(
         // Latest partner-facing lifecycle event, if any.
         lifecycleStatus,
         deliveryDate: order.arrivalDateTime?.toISOString() ?? null,
+        // Pickup time we hold for the order (agreed pickupTime or the default).
+        estimatedPickupTime: order.pickupDateTime?.toISOString() ?? null,
+        // True once our copy of the partner's manifest PDF is stored.
+        manifestStored:
+          !!order.manifestUrl &&
+          order.fileUploads.some((file) => isCopyOfLink(file.filePath, order.manifestUrl)),
         events: order.statusHistory.map((e) => ({
           status: e.partnerStatus,
           driverStatus: e.driverStatus,

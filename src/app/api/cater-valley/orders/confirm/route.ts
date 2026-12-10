@@ -27,6 +27,7 @@ import {
 import { recordAndDispatchLifecycleEvent } from '@/lib/services/partnerWebhookService';
 import { notifyOrderCreated } from '@/services/orders/notifyOrderCreated';
 import { runAfterResponse } from '@/lib/api/after-response';
+import { syncPartnerManifest } from '@/lib/services/partner-manifest';
 
 const ConfirmOrderSchema = z.object({
   id: z.string().uuid('Invalid order ID format'),
@@ -61,11 +62,18 @@ async function triggerOrderDispatch(orderId: string): Promise<void> {
   }
 }
 
-function calculateEstimatedDeliveryTime(pickupDateTime: Date): string {
-  // 45 minute average between pickup and delivery; replace with a
-  // distance-derived estimate once we have one.
-  const estimatedDeliveryTime = new Date(pickupDateTime.getTime() + 45 * 60 * 1000);
-  return estimatedDeliveryTime.toISOString();
+/**
+ * The delivery time the partner asked for (arrivalDateTime). Orders without
+ * one fall back to pickup + 45 min, the default gap between the two; reading
+ * pickup + 45 would be wrong whenever the partner agreed an earlier pickup.
+ */
+function calculateEstimatedDeliveryTime(order: {
+  arrivalDateTime?: Date | null;
+  pickupDateTime?: Date | null;
+}): string | undefined {
+  if (order.arrivalDateTime) return order.arrivalDateTime.toISOString();
+  if (!order.pickupDateTime) return undefined;
+  return new Date(order.pickupDateTime.getTime() + 45 * 60 * 1000).toISOString();
 }
 
 export async function POST(request: NextRequest) {
@@ -243,9 +251,15 @@ export async function POST(request: NextRequest) {
       }),
     );
 
-    const estimatedDeliveryTime = confirmedOrder.pickupDateTime
-      ? calculateEstimatedDeliveryTime(confirmedOrder.pickupDateTime)
-      : undefined;
+    // Retry a manifest copy that the draft/update download could not store.
+    const manifestUrl = confirmedOrder.manifestUrl;
+    if (manifestUrl) {
+      runAfterResponse('partner-manifest', () =>
+        syncPartnerManifest({ orderId: confirmedOrder.id, sourceUrl: manifestUrl })
+      );
+    }
+
+    const estimatedDeliveryTime = calculateEstimatedDeliveryTime(confirmedOrder);
 
     const response: ConfirmOrderResponse = {
       id: confirmedOrder.id,
