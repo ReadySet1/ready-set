@@ -86,6 +86,7 @@ describe('/api/orders/[order_number] - Get and Update Order', () => {
     mockSupabaseClient.from.mockReturnValue({
       select: jest.fn().mockReturnValue({
         eq: jest.fn().mockReturnValue({
+          is: jest.fn().mockReturnThis(),
           single: jest.fn().mockResolvedValue({
             data: { type },
             error: null,
