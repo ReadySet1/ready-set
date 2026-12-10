@@ -4,6 +4,13 @@ import { prisma } from '@/utils/prismaDB';
 import { uploadPickupSignatureImage } from '@/utils/supabase/storage';
 import * as Sentry from '@sentry/nextjs';
 
+function orderNotFoundResponse() {
+  return NextResponse.json(
+    { success: false, error: 'Order not found' },
+    { status: 404 },
+  );
+}
+
 /**
  * POST - Record the pickup confirmation for an order.
  *
@@ -35,7 +42,7 @@ export async function POST(
 
     // Get user profile to check role
     const userProfile = await prisma.profile.findUnique({
-      where: { id: user.id },
+      where: { id: user.id, deletedAt: null },
       select: { id: true, type: true },
     });
 
@@ -101,13 +108,11 @@ export async function POST(
     }
 
     if (!orderId || !orderType || !dbOrderNumber) {
-      return NextResponse.json(
-        { success: false, error: 'Order not found' },
-        { status: 404 }
-      );
+      return orderNotFoundResponse();
     }
 
-    // If user is DRIVER, verify they are assigned to this order
+    // A driver without a dispatch on the order gets the same response as a
+    // missing order.
     if (userProfile.type === 'DRIVER') {
       const dispatch = await prisma.dispatch.findFirst({
         where: {
@@ -119,10 +124,7 @@ export async function POST(
       });
 
       if (!dispatch) {
-        return NextResponse.json(
-          { success: false, error: 'Access denied - not assigned to this order' },
-          { status: 403 }
-        );
+        return orderNotFoundResponse();
       }
     }
 

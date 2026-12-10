@@ -16,6 +16,10 @@ interface HasHeaders {
  * keeps those flows working; the cookie path is unchanged for callers that
  * don't send a token. Mirrors the transport order in withAuth
  * (src/lib/auth-middleware.ts).
+ *
+ * The cookie retry is kept on purpose for the driver write routes (photos,
+ * signature, return): a failed upload in the field costs more than a
+ * single-transport rule.
  */
 export async function getRequestUser(request: HasHeaders): Promise<User | null> {
   const supabase = await createClient();
