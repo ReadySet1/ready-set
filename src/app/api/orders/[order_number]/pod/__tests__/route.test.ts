@@ -319,6 +319,88 @@ describe('POD POST — up to 3 photos per order (delivery-finalize-multi-photo)'
   });
 });
 
+describe('POD POST — caller checks', () => {
+  const postPod = async () => {
+    const { POST } = await importRoute();
+    return POST(createPostRequest('CAT-001'), {
+      params: Promise.resolve({ order_number: 'CAT-001' }),
+    });
+  };
+
+  const expectNothingStored = () => {
+    expect(mockedUpload).not.toHaveBeenCalled();
+    expect(mockedPrisma.fileUpload.create).not.toHaveBeenCalled();
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    setupMocks({ role: 'DRIVER' });
+  });
+
+  it('looks up only an active profile', async () => {
+    await postPod();
+
+    expect(mockedPrisma.profile.findUnique).toHaveBeenCalledWith({
+      where: { id: 'user-1', deletedAt: null },
+      select: { id: true, type: true },
+    });
+  });
+
+  it('answers 404 to a soft-deleted profile without looking up the order or storing anything', async () => {
+    const deletedDriver = { id: 'user-1', type: 'DRIVER', deletedAt: new Date('2026-11-01T00:00:00Z') };
+    (mockedPrisma.profile.findUnique as jest.Mock).mockImplementation(
+      async ({ where }: { where?: { deletedAt?: unknown } }) =>
+        where && 'deletedAt' in where && where.deletedAt === null ? null : deletedDriver,
+    );
+
+    const res = await postPod();
+
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ success: false, error: 'User profile not found' });
+    expect(mockedPrisma.cateringRequest.findFirst).not.toHaveBeenCalled();
+    expect(mockedPrisma.onDemand.findFirst).not.toHaveBeenCalled();
+    expectNothingStored();
+  });
+
+  it('answers a driver without a dispatch exactly like a missing order', async () => {
+    (mockedPrisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue(null);
+    const missingOrder = await postPod();
+    expect(missingOrder.status).toBe(404);
+
+    jest.clearAllMocks();
+    setupMocks({ role: 'DRIVER' });
+    (mockedPrisma.dispatch.findFirst as jest.Mock).mockResolvedValue(null);
+    const noDispatch = await postPod();
+
+    expect(noDispatch.status).toBe(missingOrder.status);
+    expect(await noDispatch.json()).toEqual(await missingOrder.json());
+    expectNothingStored();
+  });
+
+  it('lets a driver with a dispatch on the order upload', async () => {
+    const res = await postPod();
+
+    expect(res.status).toBe(200);
+    expect(mockedPrisma.dispatch.findFirst).toHaveBeenCalledWith({
+      where: { driverId: 'user-1', cateringRequestId: 'order-123' },
+    });
+    expect(mockedUpload).toHaveBeenCalled();
+    expect(mockedPrisma.fileUpload.create).toHaveBeenCalled();
+  });
+
+  it('lets an admin upload without a dispatch on the order', async () => {
+    setupMocks({ role: 'ADMIN' });
+    (mockedPrisma.dispatch.findFirst as jest.Mock).mockResolvedValue(null);
+
+    const res = await postPod();
+
+    expect(res.status).toBe(200);
+    expect(mockedPrisma.dispatch.findFirst).not.toHaveBeenCalled();
+    expect(mockedUpload).toHaveBeenCalled();
+    expect(mockedPrisma.fileUpload.create).toHaveBeenCalled();
+  });
+});
+
 describe('POD GET — returns every photo on the order', () => {
   beforeEach(() => {
     jest.clearAllMocks();
