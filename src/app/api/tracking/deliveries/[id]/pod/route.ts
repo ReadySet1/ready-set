@@ -9,6 +9,12 @@ import {
 } from '@/types/proof-of-delivery';
 import * as Sentry from '@sentry/nextjs';
 
+// Built per call: a Response body can only be read once. A driver asking for a
+// delivery they do not own gets this same response, so ownership is not
+// distinguishable from existence.
+const deliveryNotFound = () =>
+  NextResponse.json({ success: false, error: 'Delivery not found' }, { status: 404 });
+
 /**
  * POST - Upload a Proof of Delivery photo
  *
@@ -51,10 +57,7 @@ export async function POST(
     >(verifyQuery, deliveryId);
 
     if (verifyResult.length === 0) {
-      return NextResponse.json(
-        { success: false, error: 'Delivery not found' },
-        { status: 404 }
-      );
+      return deliveryNotFound();
     }
 
     const delivery = verifyResult[0]!;
@@ -63,10 +66,7 @@ export async function POST(
     if (authResult.context.user.type === 'DRIVER') {
       const owns = await userOwnsDriver(delivery.driver_id, authResult.context.user.id);
       if (!owns) {
-        return NextResponse.json(
-          { success: false, error: 'Access denied' },
-          { status: 403 }
-        );
+        return deliveryNotFound();
       }
     }
 
@@ -108,9 +108,11 @@ export async function POST(
     // Upload to Supabase Storage
     const uploadResult = await uploadPODImage(file, deliveryId);
 
+    // uploadPODImage already reports the storage error to Sentry; the caller
+    // only gets the fixed message.
     if (uploadResult.error) {
       return NextResponse.json(
-        { success: false, error: uploadResult.error },
+        { success: false, error: 'Failed to upload proof of delivery' },
         { status: 500 }
       );
     }
@@ -149,10 +151,7 @@ export async function POST(
           });
         }
       }
-      return NextResponse.json(
-        { success: false, error: 'Delivery not found' },
-        { status: 404 }
-      );
+      return deliveryNotFound();
     }
 
     return NextResponse.json({
@@ -166,11 +165,7 @@ export async function POST(
       tags: { operation: 'pod_upload', route: 'tracking_deliveries' },
     });
     return NextResponse.json(
-      {
-        success: false,
-        error: 'Failed to upload proof of delivery',
-        details: error instanceof Error ? error.message : 'Unknown error',
-      },
+      { success: false, error: 'Failed to upload proof of delivery' },
       { status: 500 }
     );
   }
@@ -188,7 +183,7 @@ export async function GET(
 
     // Authenticate
     const authResult = await withAuth(request, {
-      allowedRoles: ['DRIVER', 'ADMIN', 'SUPER_ADMIN', 'CLIENT', 'HELPDESK'],
+      allowedRoles: ['DRIVER', 'ADMIN', 'SUPER_ADMIN', 'HELPDESK'],
       requireAuth: true,
     });
 
@@ -216,10 +211,7 @@ export async function GET(
     >(query, deliveryId);
 
     if (result.length === 0) {
-      return NextResponse.json(
-        { success: false, error: 'Delivery not found' },
-        { status: 404 }
-      );
+      return deliveryNotFound();
     }
 
     const delivery = result[0]!;
@@ -228,10 +220,7 @@ export async function GET(
     if (authResult.context.user.type === 'DRIVER') {
       const owns = await userOwnsDriver(delivery.driver_id, authResult.context.user.id);
       if (!owns) {
-        return NextResponse.json(
-          { success: false, error: 'Access denied' },
-          { status: 403 }
-        );
+        return deliveryNotFound();
       }
     }
 
@@ -253,11 +242,7 @@ export async function GET(
       tags: { operation: 'pod_fetch', route: 'tracking_deliveries' },
     });
     return NextResponse.json(
-      {
-        success: false,
-        error: 'Failed to fetch proof of delivery',
-        details: error instanceof Error ? error.message : 'Unknown error',
-      },
+      { success: false, error: 'Failed to fetch proof of delivery' },
       { status: 500 }
     );
   }
@@ -298,10 +283,7 @@ export async function DELETE(
     >(query, deliveryId);
 
     if (result.length === 0) {
-      return NextResponse.json(
-        { success: false, error: 'Delivery not found' },
-        { status: 404 }
-      );
+      return deliveryNotFound();
     }
 
     const delivery = result[0]!;
@@ -344,10 +326,7 @@ export async function DELETE(
     );
 
     if (updated === 0) {
-      return NextResponse.json(
-        { success: false, error: 'Delivery not found' },
-        { status: 404 }
-      );
+      return deliveryNotFound();
     }
 
     return NextResponse.json({
@@ -359,11 +338,7 @@ export async function DELETE(
       tags: { operation: 'pod_delete', route: 'tracking_deliveries' },
     });
     return NextResponse.json(
-      {
-        success: false,
-        error: 'Failed to delete proof of delivery',
-        details: error instanceof Error ? error.message : 'Unknown error',
-      },
+      { success: false, error: 'Failed to delete proof of delivery' },
       { status: 500 }
     );
   }

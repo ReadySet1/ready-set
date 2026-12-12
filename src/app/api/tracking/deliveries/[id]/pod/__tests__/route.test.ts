@@ -1,9 +1,13 @@
 /**
- * Soft-delete coverage for /api/tracking/deliveries/[id]/pod.
+ * Coverage for /api/tracking/deliveries/[id]/pod.
  *
- * Every read and write against `deliveries` must exclude soft-deleted rows
- * (`deleted_at IS NULL`): a deleted delivery must 404 on upload, fetch and
- * delete, and the UPDATEs must never touch a deleted row.
+ * - Soft delete: every read and write against `deliveries` excludes
+ *   soft-deleted rows (`deleted_at IS NULL`); a deleted delivery 404s on
+ *   upload, fetch and delete, and the UPDATEs never touch a deleted row.
+ * - Caller rules: GET is limited to drivers and staff; a driver may only
+ *   upload or read a delivery they own, and any other delivery is answered
+ *   exactly like a missing one (same status, same body).
+ * - Failures: a 500 carries only a fixed message, never the internal error.
  */
 
 jest.mock('@/lib/auth-middleware', () => ({ withAuth: jest.fn() }));
@@ -16,6 +20,7 @@ jest.mock('@sentry/nextjs', () => ({ captureException: jest.fn(), captureMessage
 
 import { NextRequest } from 'next/server';
 import { withAuth } from '@/lib/auth-middleware';
+import { userOwnsDriver } from '@/lib/auth/driver-ownership';
 import { prisma } from '@/utils/prismaDB';
 import { uploadPODImage, deletePODImage } from '@/utils/supabase/storage';
 import { POST, GET, DELETE } from '../route';
@@ -34,6 +39,21 @@ const asAdmin = () =>
     success: true,
     context: { user: { id: 'admin-1', type: 'ADMIN' } },
   });
+
+const DRIVER_USER_ID = 'driver-user-1';
+const asDriver = () =>
+  (withAuth as jest.Mock).mockResolvedValue({
+    success: true,
+    context: { user: { id: DRIVER_USER_ID, type: 'DRIVER' } },
+  });
+
+const NOT_FOUND = { success: false, error: 'Delivery not found' };
+
+// A driver who does not own the delivery: assigned to someone else, or unassigned.
+const nonOwnedDeliveries: [string, string | null][] = [
+  ['assigned to another driver', 'driver-2'],
+  ['with no driver assigned', null],
+];
 
 // The delivery row still exists; only the soft-delete filter can exclude it.
 const rowUnlessFiltered = (row: Record<string, unknown>) =>
@@ -55,7 +75,7 @@ const deliveryUpdate = () =>
     ([sql]: [string]) => typeof sql === 'string' && /UPDATE deliveries/.test(sql)
   );
 
-describe('/api/tracking/deliveries/[id]/pod — soft-deleted deliveries', () => {
+describe('/api/tracking/deliveries/[id]/pod', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     asAdmin();
@@ -105,6 +125,60 @@ describe('/api/tracking/deliveries/[id]/pod — soft-deleted deliveries', () => 
 
       expect(res.status).toBe(404);
     });
+
+    it.each(nonOwnedDeliveries)(
+      'answers a driver uploading to a delivery %s exactly like a missing delivery',
+      async (_label, driverId) => {
+        asDriver();
+        queryRaw.mockResolvedValue([{ id: DELIVERY_ID, driver_id: driverId }]);
+        (userOwnsDriver as jest.Mock).mockResolvedValue(false);
+
+        const res = await POST(postRequest(), params);
+
+        expect(res.status).toBe(404);
+        expect(await res.json()).toEqual(NOT_FOUND);
+        expect(userOwnsDriver).toHaveBeenCalledWith(driverId, DRIVER_USER_ID);
+        expect(uploadPODImage).not.toHaveBeenCalled();
+        expect(deliveryUpdate()).toBeUndefined();
+      }
+    );
+
+    it('lets a driver upload to a delivery they own', async () => {
+      asDriver();
+      queryRaw.mockResolvedValue([{ id: DELIVERY_ID, driver_id: 'driver-1' }]);
+      (userOwnsDriver as jest.Mock).mockResolvedValue(true);
+
+      const res = await POST(postRequest(), params);
+
+      expect(res.status).toBe(200);
+      expect(userOwnsDriver).toHaveBeenCalledWith('driver-1', DRIVER_USER_ID);
+    });
+
+    it('returns only a fixed message when the lookup fails', async () => {
+      queryRaw.mockRejectedValue(new Error('connection reset'));
+
+      const res = await POST(postRequest(), params);
+
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({
+        success: false,
+        error: 'Failed to upload proof of delivery',
+      });
+    });
+
+    it('returns only a fixed message when the storage upload fails', async () => {
+      queryRaw.mockResolvedValue([{ id: DELIVERY_ID, driver_id: 'driver-1' }]);
+      (uploadPODImage as jest.Mock).mockResolvedValue({ url: '', error: 'bucket policy violation' });
+
+      const res = await POST(postRequest(), params);
+
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({
+        success: false,
+        error: 'Failed to upload proof of delivery',
+      });
+      expect(deliveryUpdate()).toBeUndefined();
+    });
   });
 
   describe('GET', () => {
@@ -115,6 +189,65 @@ describe('/api/tracking/deliveries/[id]/pod — soft-deleted deliveries', () => 
 
       expect(res.status).toBe(404);
       expect(queryRaw.mock.calls[0][0]).toMatch(/WHERE d\.id = \$1\s+AND d\.deleted_at IS NULL/);
+    });
+
+    it('is limited to drivers and staff', async () => {
+      queryRaw.mockResolvedValue([{ id: DELIVERY_ID, delivery_photo_url: PHOTO_URL, driver_id: 'driver-1' }]);
+
+      await GET(new NextRequest(url), params);
+
+      expect(withAuth).toHaveBeenCalledWith(expect.anything(), {
+        allowedRoles: ['DRIVER', 'ADMIN', 'SUPER_ADMIN', 'HELPDESK'],
+        requireAuth: true,
+      });
+    });
+
+    it.each(nonOwnedDeliveries)(
+      'answers a driver reading a delivery %s exactly like a missing delivery',
+      async (_label, driverId) => {
+        asDriver();
+        queryRaw.mockResolvedValue([{ id: DELIVERY_ID, delivery_photo_url: PHOTO_URL, driver_id: driverId }]);
+        (userOwnsDriver as jest.Mock).mockResolvedValue(false);
+
+        const res = await GET(new NextRequest(url), params);
+
+        expect(res.status).toBe(404);
+        expect(await res.json()).toEqual(NOT_FOUND);
+        expect(userOwnsDriver).toHaveBeenCalledWith(driverId, DRIVER_USER_ID);
+      }
+    );
+
+    it('lets a driver read a delivery they own', async () => {
+      asDriver();
+      queryRaw.mockResolvedValue([{ id: DELIVERY_ID, delivery_photo_url: PHOTO_URL, driver_id: 'driver-1' }]);
+      (userOwnsDriver as jest.Mock).mockResolvedValue(true);
+
+      const res = await GET(new NextRequest(url), params);
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ success: true, hasPhoto: true, url: PHOTO_URL });
+      expect(userOwnsDriver).toHaveBeenCalledWith('driver-1', DRIVER_USER_ID);
+    });
+
+    it('lets staff read any delivery without an ownership check', async () => {
+      queryRaw.mockResolvedValue([{ id: DELIVERY_ID, delivery_photo_url: PHOTO_URL, driver_id: 'driver-1' }]);
+
+      const res = await GET(new NextRequest(url), params);
+
+      expect(res.status).toBe(200);
+      expect(userOwnsDriver).not.toHaveBeenCalled();
+    });
+
+    it('returns only a fixed message when the lookup fails', async () => {
+      queryRaw.mockRejectedValue(new Error('connection reset'));
+
+      const res = await GET(new NextRequest(url), params);
+
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({
+        success: false,
+        error: 'Failed to fetch proof of delivery',
+      });
     });
   });
 
@@ -147,6 +280,18 @@ describe('/api/tracking/deliveries/[id]/pod — soft-deleted deliveries', () => 
 
       expect(res.status).toBe(404);
       expect(await res.json()).toEqual({ success: false, error: 'Delivery not found' });
+    });
+
+    it('returns only a fixed message when the lookup fails', async () => {
+      queryRaw.mockRejectedValue(new Error('connection reset'));
+
+      const res = await DELETE(new NextRequest(url, { method: 'DELETE' }), params);
+
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({
+        success: false,
+        error: 'Failed to delete proof of delivery',
+      });
     });
   });
 });
