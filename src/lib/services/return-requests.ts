@@ -252,11 +252,13 @@ export interface CreateReturnRequestResult {
 }
 
 /**
- * File a driver return request. Runs the same guards as the pre-approval
- * driver return path (own dispatch, not post-pickup, not terminal) and then
- * inserts a PENDING row. Idempotent: an existing PENDING request for the
- * order is returned instead of creating a duplicate (backed by a partial
- * unique index on order_id WHERE status = 'PENDING').
+ * File a driver return request. Guards run in this order: the driver must
+ * hold a dispatch on the order (otherwise 404, the same answer as a missing
+ * order, so the order's state is never revealed), then the order must exist
+ * and not be terminal, then it must not be past pickup. Then a PENDING row
+ * is inserted. Idempotent: an existing PENDING request for the order is
+ * returned instead of creating a duplicate (backed by a partial unique index
+ * on order_id WHERE status = 'PENDING').
  */
 export async function createReturnRequest(
   params: CreateReturnRequestParams,
@@ -266,30 +268,23 @@ export async function createReturnRequest(
 
   try {
     return await db.$transaction(async (tx) => {
+      // Re-checked inside the transaction: the order may have been handed to
+      // another driver since the caller last looked.
+      const ownDispatch = await tx.dispatch.findFirst({
+        where: {
+          driverId,
+          ...(orderType === 'catering'
+            ? { cateringRequestId: orderId }
+            : { onDemandId: orderId }),
+        },
+        select: { id: true },
+      });
+      if (!ownDispatch) {
+        throw new ReturnGuardError(404, 'NOT_FOUND', 'Order not found');
+      }
+
       const order = await loadReturnableOrder(tx, orderType, orderId);
 
-      const dispatches = await tx.dispatch.findMany({
-        where:
-          orderType === 'catering'
-            ? { cateringRequestId: orderId }
-            : { onDemandId: orderId },
-        select: { id: true, driverId: true },
-      });
-      if (dispatches.length === 0) {
-        throw new ReturnGuardError(
-          409,
-          'NOT_ASSIGNED',
-          'This order is not assigned to a driver.',
-        );
-      }
-      const ownDispatch = dispatches.find((d) => d.driverId === driverId);
-      if (!ownDispatch) {
-        throw new ReturnGuardError(
-          403,
-          'NOT_YOUR_ORDER',
-          'Access denied - not assigned to this order',
-        );
-      }
       if (POST_PICKUP_DRIVER_STATUSES.includes(String(order.driverStatus))) {
         throw new ReturnGuardError(
           409,
