@@ -1,8 +1,9 @@
 /**
  * Tests for the return-request domain service (helpdesk approval flow).
  *
- * - createReturnRequest: driver guards (own dispatch, pre-pickup, non-terminal),
- *   PENDING insert, idempotent repeat, partial-unique-index race.
+ * - createReturnRequest: driver guards in order (own dispatch first, answered
+ *   like a missing order; then non-terminal, pre-pickup), PENDING insert,
+ *   idempotent repeat, partial-unique-index race.
  * - approveReturnRequest: executes the shared unwind and marks APPROVED; a
  *   stale request (order advanced / unassigned / terminal) is VOIDED instead.
  * - rejectReturnRequest: marks REJECTED without touching the assignment.
@@ -52,7 +53,7 @@ const REQUEST_ID = 'request-1';
 const makeTx = () => ({
   cateringRequest: { findFirst: jest.fn() },
   onDemand: { findFirst: jest.fn() },
-  dispatch: { findMany: jest.fn(), deleteMany: jest.fn() },
+  dispatch: { findFirst: jest.fn(), findMany: jest.fn(), deleteMany: jest.fn() },
   delivery: { updateMany: jest.fn() },
   orderStatusHistory: { create: jest.fn() },
   deliveryReturnRequest: {
@@ -63,6 +64,16 @@ const makeTx = () => ({
   },
 });
 let tx: ReturnType<typeof makeTx>;
+
+// Answers dispatch.findFirst only when the query filters by the driver AND by
+// the catering order link, so the tests break if either filter is dropped.
+const ownDispatchLookup =
+  (rows: Array<{ id: string; driverId: string }>) =>
+  async ({ where }: { where: Record<string, unknown> }) => {
+    if (where?.cateringRequestId !== ORDER_ID) return null;
+    const row = rows.find((d) => d.driverId === where.driverId);
+    return row ? { id: row.id } : null;
+  };
 
 const baseOrder = {
   id: ORDER_ID,
@@ -91,6 +102,9 @@ beforeEach(() => {
   tx = makeTx();
   tx.cateringRequest.findFirst.mockResolvedValue(baseOrder);
   tx.onDemand.findFirst.mockResolvedValue(null);
+  tx.dispatch.findFirst.mockImplementation(
+    ownDispatchLookup([{ id: 'dispatch-1', driverId: DRIVER_ID }]),
+  );
   tx.dispatch.findMany.mockResolvedValue([{ id: 'dispatch-1', driverId: DRIVER_ID }]);
   tx.dispatch.deleteMany.mockResolvedValue({ count: 1 });
   tx.delivery.updateMany.mockResolvedValue({ count: 1 });
@@ -167,20 +181,30 @@ describe('createReturnRequest', () => {
     });
   });
 
-  it('rejects when the order has no dispatch rows (NOT_ASSIGNED)', async () => {
-    tx.dispatch.findMany.mockResolvedValue([]);
+  it('answers like a missing order when the order has no dispatch rows', async () => {
+    tx.dispatch.findFirst.mockImplementation(ownDispatchLookup([]));
     await expect(createReturnRequest(baseParams)).rejects.toMatchObject({
-      status: 409,
-      code: 'NOT_ASSIGNED',
+      status: 404,
+      code: 'NOT_FOUND',
+      message: 'Order not found',
     });
+    expect(tx.deliveryReturnRequest.create).not.toHaveBeenCalled();
   });
 
-  it('rejects a driver who is not assigned to the order (403)', async () => {
-    tx.dispatch.findMany.mockResolvedValue([{ id: 'dispatch-1', driverId: 'someone-else' }]);
+  it('answers a driver dispatched to someone else like a missing order', async () => {
+    tx.dispatch.findFirst.mockImplementation(
+      ownDispatchLookup([{ id: 'dispatch-1', driverId: 'someone-else' }]),
+    );
     await expect(createReturnRequest(baseParams)).rejects.toMatchObject({
-      status: 403,
-      code: 'NOT_YOUR_ORDER',
+      status: 404,
+      code: 'NOT_FOUND',
+      message: 'Order not found',
     });
+    expect(tx.dispatch.findFirst).toHaveBeenCalledWith({
+      where: { driverId: DRIVER_ID, cateringRequestId: ORDER_ID },
+      select: { id: true },
+    });
+    expect(tx.deliveryReturnRequest.create).not.toHaveBeenCalled();
   });
 
   it('rejects post-pickup requests (409 POST_PICKUP)', async () => {
@@ -204,6 +228,21 @@ describe('createReturnRequest', () => {
       status: 409,
       code: 'TERMINAL',
     });
+  });
+
+  it('checks the driver dispatch before reading the order state (terminal order)', async () => {
+    tx.cateringRequest.findFirst.mockResolvedValue({
+      ...baseOrder,
+      status: 'COMPLETED',
+    });
+    tx.dispatch.findFirst.mockImplementation(
+      ownDispatchLookup([{ id: 'dispatch-1', driverId: 'someone-else' }]),
+    );
+    await expect(createReturnRequest(baseParams)).rejects.toMatchObject({
+      status: 404,
+      code: 'NOT_FOUND',
+    });
+    expect(tx.cateringRequest.findFirst).not.toHaveBeenCalled();
   });
 });
 

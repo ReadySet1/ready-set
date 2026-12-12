@@ -25,6 +25,8 @@ const mockedPrisma = jest.mocked(prisma);
 const mockedWithAuth = withAuth as jest.Mock;
 const mockedUpload = uploadPickupSignatureImage as jest.Mock;
 
+const ORDER_NOT_FOUND_BODY = { success: false, error: 'Order not found' };
+
 const SIG_URL = 'https://cdn.example.com/deliveries/order-123/delivery-signature.png';
 
 const makeFile = () =>
@@ -110,16 +112,18 @@ describe('completion recipient confirmation POST', () => {
     const { POST } = await importRoute();
     const res = await POST(createPostRequest({}, 'NOPE'), params('NOPE'));
     expect(res.status).toBe(404);
+    expect(await res.json()).toEqual(ORDER_NOT_FOUND_BODY);
     expect(mockedPrisma.cateringRequest.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ deletedAt: null }) }),
     );
   });
 
-  it('returns 403 for a driver not assigned to the order', async () => {
+  it('answers a driver without a dispatch on the order exactly like a missing order', async () => {
     (mockedPrisma.dispatch.findFirst as jest.Mock).mockResolvedValue(null);
     const { POST } = await importRoute();
     const res = await POST(createPostRequest(), params());
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual(ORDER_NOT_FOUND_BODY);
     expect(mockedPrisma.dispatch.findFirst).toHaveBeenCalledWith({
       where: { driverId: 'user-1', cateringRequestId: 'order-123' },
       select: { id: true },
