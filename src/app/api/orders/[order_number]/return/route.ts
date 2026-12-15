@@ -38,6 +38,13 @@ import * as Sentry from '@sentry/nextjs';
 
 const PRIVILEGED_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HELPDESK'];
 
+function orderNotFoundResponse() {
+  return NextResponse.json(
+    { success: false, error: 'Order not found' },
+    { status: 404 },
+  );
+}
+
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ order_number: string }> },
@@ -137,10 +144,25 @@ export async function POST(
     }
 
     if (!orderId || !orderType) {
-      return NextResponse.json(
-        { success: false, error: 'Order not found' },
-        { status: 404 },
-      );
+      return orderNotFoundResponse();
+    }
+
+    // A driver may only act on an order dispatched to them. Any other driver
+    // gets the same answer as for a missing order, before any branch that
+    // depends on the order's state.
+    if (!isPrivileged) {
+      const ownDispatch = await prisma.dispatch.findFirst({
+        where: {
+          driverId: user.id,
+          ...(orderType === 'catering'
+            ? { cateringRequestId: orderId }
+            : { onDemandId: orderId }),
+        },
+        select: { id: true },
+      });
+      if (!ownDispatch) {
+        return orderNotFoundResponse();
+      }
     }
 
     // ------------------------------------------------------------------
@@ -148,7 +170,8 @@ export async function POST(
     // cancelled" — that trapped a driver whose order was cancelled from admin
     // before the cancel cascade existed. Treat as a no-op success and clear
     // any stale driver-side rows so the end-shift guard lets go. The order
-    // itself stays CANCELLED. Same behaviour for drivers and admins.
+    // itself stays CANCELLED. Same behaviour for the dispatched driver and
+    // for admins.
     // ------------------------------------------------------------------
     if (orderStatus === 'CANCELLED') {
       const releaseOrderId = orderId;
@@ -182,6 +205,9 @@ export async function POST(
         });
       } catch (err) {
         if (err instanceof ReturnGuardError) {
+          if (err.status === 404) {
+            return orderNotFoundResponse();
+          }
           return NextResponse.json(
             { success: false, error: err.message, code: err.code },
             { status: err.status },
