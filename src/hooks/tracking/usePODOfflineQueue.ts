@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getPODUploadStore, StoredPODUpload } from '@/utils/indexedDB/podUploadStore';
 import { captureException, addSentryBreadcrumb } from '@/lib/monitoring/sentry';
+import { withBearerAuth } from '@/lib/auth/bearer-session';
 
 /**
  * Offline status for POD uploads
@@ -156,9 +157,13 @@ export function usePODOfflineQueue(): UsePODOfflineQueueReturn {
         formData.append('metadata', JSON.stringify(upload.metadata));
       }
 
-      // Attempt upload
+      // Attempt upload. The Bearer token is read at sync time and survives
+      // stale auth cookies; with no session the helper returns no header and
+      // the cookie stays as the fallback. No manual Content-Type: the browser
+      // must set the multipart boundary.
       const response = await fetch(upload.uploadEndpoint, {
         method: 'POST',
+        headers: await withBearerAuth(),
         body: formData,
       });
 

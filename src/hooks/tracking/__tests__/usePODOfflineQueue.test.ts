@@ -25,7 +25,14 @@ jest.mock('@/utils/indexedDB/podUploadStore', () => ({
   getPODUploadStore: () => mockPODStore,
 }));
 
+jest.mock('@/lib/auth/bearer-session', () => ({
+  withBearerAuth: jest.fn(),
+}));
+
 import { captureException, addSentryBreadcrumb } from '@/lib/monitoring/sentry';
+import { withBearerAuth } from '@/lib/auth/bearer-session';
+
+const mockWithBearerAuth = withBearerAuth as jest.MockedFunction<typeof withBearerAuth>;
 
 describe('usePODOfflineQueue', () => {
   const mockDeliveryId = 'delivery-123';
@@ -62,6 +69,9 @@ describe('usePODOfflineQueue', () => {
       ok: true,
       json: () => Promise.resolve({ url: 'https://example.com/uploaded.jpg' }),
     });
+
+    // No session by default: the helper returns no Authorization header
+    mockWithBearerAuth.mockResolvedValue({});
 
     // Set up mock implementations
     mockPODStore.init.mockResolvedValue(undefined);
@@ -370,6 +380,65 @@ describe('usePODOfflineQueue', () => {
       expect(setTimeoutSpy).toHaveBeenCalled();
 
       setTimeoutSpy.mockRestore();
+    });
+  });
+
+  describe('Bearer auth on sync', () => {
+    const fetchInit = (): RequestInit =>
+      (global.fetch as jest.Mock).mock.calls[0][1] as RequestInit;
+
+    it('sends the Authorization header from withBearerAuth when syncing a queued upload', async () => {
+      mockWithBearerAuth.mockResolvedValue({ Authorization: 'Bearer test-token' });
+      mockPODStore.getUnsyncedUploads.mockResolvedValue([mockStoredUpload]);
+
+      const { result } = renderHook(() => usePODOfflineQueue());
+
+      await act(async () => {
+        await result.current.syncPendingUploads();
+      });
+
+      expect(global.fetch).toHaveBeenCalledWith(mockUploadEndpoint, expect.any(Object));
+      expect(fetchInit().headers).toEqual({ Authorization: 'Bearer test-token' });
+      // The browser sets the multipart boundary for FormData
+      expect(fetchInit().headers).not.toHaveProperty('Content-Type');
+    });
+
+    it('syncs the upload when no session token is available', async () => {
+      mockWithBearerAuth.mockResolvedValue({});
+      mockPODStore.getUnsyncedUploads.mockResolvedValue([mockStoredUpload]);
+
+      const { result } = renderHook(() => usePODOfflineQueue());
+
+      let syncResults: any[];
+      await act(async () => {
+        syncResults = await result.current.syncPendingUploads();
+      });
+
+      expect(mockWithBearerAuth).toHaveBeenCalled();
+      expect(fetchInit().headers).toEqual({});
+      expect(syncResults![0].success).toBe(true);
+      expect(mockPODStore.markAsSynced).toHaveBeenCalledWith('pod-123');
+    });
+
+    it('counts a rejected sync as a failed attempt', async () => {
+      mockWithBearerAuth.mockResolvedValue({ Authorization: 'Bearer test-token' });
+      mockPODStore.getUnsyncedUploads.mockResolvedValue([mockStoredUpload]);
+      (global.fetch as jest.Mock).mockResolvedValue({
+        ok: false,
+        status: 401,
+        json: () => Promise.resolve({ error: 'Unauthorized' }),
+      });
+
+      const { result } = renderHook(() => usePODOfflineQueue());
+
+      let syncResults: any[];
+      await act(async () => {
+        syncResults = await result.current.syncPendingUploads();
+      });
+
+      expect(syncResults![0].success).toBe(false);
+      expect(mockPODStore.incrementSyncAttempts).toHaveBeenCalledWith('pod-123');
+      expect(mockPODStore.markAsSynced).not.toHaveBeenCalled();
     });
   });
 
