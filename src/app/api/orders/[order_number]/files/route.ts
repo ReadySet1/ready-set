@@ -7,7 +7,9 @@ import { POD_BUCKET_NAME } from '@/utils/supabase/storage';
 import { mergeSignedUrlMaps, splitFilePathsByBucket } from '@/utils/file-bucket-split';
 import { DEFAULT_SIGNED_URL_EXPIRATION } from '@/config/file-config';
 import { prisma } from '@/utils/prismaDB';
-import { UserType } from "@/types/prisma";
+import { canReadOrder } from '@/lib/orders/order-read-access';
+import { PARTNER_MANIFEST_CATEGORY } from '@/types/partner-order';
+import { isCopyOfLink } from '@/lib/services/partner-manifest';
 
 
 export async function GET(
@@ -42,81 +44,56 @@ export async function GET(
     }
     const { user } = auth.context;
 
-    // Allow access for admin, super_admin, and helpdesk roles
-    const allowedRoles = [UserType.ADMIN, UserType.SUPER_ADMIN, UserType.HELPDESK] as const;
-    const hasAccess = allowedRoles.includes(user.type as typeof allowedRoles[number]);
-    
+    const orderSelect = {
+      id: true,
+      userId: true,
+      dispatches: { select: { driverId: true } },
+    } as const;
+
     // Try to fetch the catering request
-        const cateringRequest = await prisma.cateringRequest.findFirst({
-      where: { 
+    const cateringRequest = await prisma.cateringRequest.findFirst({
+      where: {
         orderNumber: {
           equals: orderNumber,
           mode: 'insensitive'
-        }
+        },
+        deletedAt: null,
       },
-      select: { 
-        id: true,
-        userId: true
-      }
+      select: { ...orderSelect, manifestUrl: true },
     });
-    
-    let orderId: string | null = null;
-    let orderUserId: string | null = null;
 
-    if (cateringRequest) {
-      orderId = cateringRequest.id;
-      orderUserId = cateringRequest.userId;
-    } else {
-      // Try to fetch the on-demand request if catering request not found
-            const onDemandRequest = await prisma.onDemand.findFirst({
-        where: { 
+    // Try to fetch the on-demand request if catering request not found
+    const order =
+      cateringRequest ??
+      (await prisma.onDemand.findFirst({
+        where: {
           orderNumber: {
             equals: orderNumber,
             mode: 'insensitive'
-          }
+          },
+          deletedAt: null,
         },
-        select: { 
-          id: true,
-          userId: true
-        }
-      });
-      
-      if (onDemandRequest) {
-        orderId = onDemandRequest.id;
-        orderUserId = onDemandRequest.userId;
-      }
-    }
+        select: orderSelect,
+      }));
 
-    if (!orderId) {
-            return NextResponse.json(
+    // Staff, owner or assigned driver only. Others get the same 404 as a
+    // missing order so order numbers can't be probed.
+    if (
+      !order ||
+      !canReadOrder({
+        callerId: user.id,
+        callerType: user.type,
+        orderUserId: order.userId,
+        assignedDriverIds: order.dispatches.map((d) => d.driverId),
+      })
+    ) {
+      return NextResponse.json(
         { error: "Order not found" },
         { status: 404 }
       );
     }
+    const orderId = order.id;
 
-    // Allow drivers assigned to this order to access files
-    let isAssignedDriver = false;
-    if (!hasAccess && user.id !== orderUserId) {
-      const dispatch = await prisma.dispatch.findFirst({
-        where: {
-          driverId: user.id,
-          ...(cateringRequest
-            ? { cateringRequestId: orderId }
-            : { onDemandId: orderId }),
-        },
-        select: { id: true },
-      });
-      isAssignedDriver = !!dispatch;
-    }
-
-    // Check if user has access to the files
-    if (!hasAccess && user.id !== orderUserId && !isAssignedDriver) {
-      return NextResponse.json(
-        { error: "You do not have permission to access these files" },
-        { status: 403 }
-      );
-    }
-    
     // Fetch files for the order
     const files = await prisma.fileUpload.findMany({
       where: {
@@ -174,16 +151,25 @@ export async function GET(
     ]);
     const signedUrlMap = mergeSignedUrlMaps(defaultUrls, podUrls);
 
+    // Partner manifest copies say whether they hold the order's current link.
+    // After a failed replace the copy of the old link is still stored, and
+    // only the current one may be shown as the order's manifest.
+    const manifestUrl = cateringRequest?.manifestUrl ?? null;
+    const markManifest = <T extends { category: string | null; filePath: string | null }>(file: T) =>
+      file.category === PARTNER_MANIFEST_CATEGORY
+        ? { ...file, isCurrentManifest: isCopyOfLink(file.filePath, manifestUrl) }
+        : file;
+
     // Map signed URLs back to files
     const filesWithSignedUrls = files.map(file => {
       if (file.filePath && signedUrlMap.has(file.filePath)) {
-        return {
+        return markManifest({
           ...file,
           fileUrl: signedUrlMap.get(file.filePath)
-        };
+        });
       }
       // Return original file if no filePath or signed URL generation failed
-      return file;
+      return markManifest(file);
     });
 
     return NextResponse.json(filesWithSignedUrls);

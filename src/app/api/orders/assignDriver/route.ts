@@ -1,9 +1,9 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import { prisma } from "@/utils/prismaDB";
 import { Prisma } from "@prisma/client";
 // Decimal class is now under Prisma namespace in Prisma 7
-import { createClient } from "@/utils/supabase/server";
+import { withAuth } from "@/lib/auth-middleware";
 import { validateUserNotSoftDeleted, getActiveDriversForDispatch } from "@/lib/soft-delete-handlers";
 import { CateringStatus, DriverStatus as DriverStatusEnum } from "@/types/user";
 import {
@@ -15,6 +15,8 @@ import { recordAndDispatchLifecycleEvent } from "@/lib/services/partnerWebhookSe
 import { runAfterResponse } from "@/lib/api/after-response";
 import { broadcastDeliveryStatus } from "@/lib/realtime/server-broadcast";
 import type { DeliveryStatusUpdatedPayload } from "@/lib/realtime/schemas";
+
+const STAFF_ROLES = ["ADMIN", "SUPER_ADMIN", "HELPDESK"];
 
 function serializeData(obj: unknown): number | string | Date | Record<string, unknown> | unknown {
   if (typeof obj === "bigint") {
@@ -36,19 +38,10 @@ function serializeData(obj: unknown): number | string | Date | Record<string, un
   return obj;
 }
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
-    // Initialize Supabase client for auth check
-    const supabase = await createClient();
-    
-    // Get user session from Supabase
-    const { data: { user } } = await supabase.auth.getUser();
-
-    // Check if user is authenticated
-    if (!user || !user.id) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
+    const auth = await withAuth(request, { allowedRoles: STAFF_ROLES, requireAuth: true });
+    if (!auth.success) return auth.response!;
     
     const body = await request.json();
         
@@ -254,7 +247,7 @@ export async function POST(request: Request) {
             orderNumber: (result.updatedOrder as any).orderNumber,
             partnerStatus: 'ASSIGNED',
             driverStatus: 'ASSIGNED',
-            changedBy: user.id ?? null,
+            changedBy: auth.context.user.id ?? null,
             driver,
           }),
         );

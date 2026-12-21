@@ -77,6 +77,7 @@ const setupMocks = (orderOverrides: Record<string, unknown> = {}) => {
     from: jest.fn().mockReturnValue({
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
+      is: jest.fn().mockReturnThis(),
       single: jest.fn().mockResolvedValue({ data: { type: 'ADMIN' }, error: null }),
     }),
   } as any);

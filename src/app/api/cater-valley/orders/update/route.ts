@@ -11,10 +11,11 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
-import { calculatePickupTime, isDeliveryTimeAvailable } from '@/lib/services/pricingService';
+import { isDeliveryTimeAvailable } from '@/lib/services/pricingService';
+import { syncPartnerManifest } from '@/lib/services/partner-manifest';
+import { runAfterResponse } from '@/lib/api/after-response';
 import { enforcePartnerBodyPolicy, readJsonBody } from '@/lib/security/body-size-limit';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
 import {
@@ -32,40 +33,17 @@ import {
   CONFIRMED_ORDER_MESSAGE,
   isPartnerOrder,
   calculateCaterValleyPricing,
+  UpdateOrderSchema,
+  resolvePickupTime,
+  buildPickupNotes,
+  partnerOrderDetails,
+  stripUnsupportedOrderFields,
   type PricingCalculationResult,
 } from '@/app/api/cater-valley/_lib';
 
-const UpdateOrderSchema = z.object({
-  id: z.string().uuid('Invalid order ID format'),
-  orderCode: z.string().min(1, 'Order code is required'),
-  deliveryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid date format (YYYY-MM-DD)'),
-  deliveryTime: z.string().regex(/^\d{2}:\d{2}$/, 'Invalid time format (HH:MM)'),
-  totalItem: z.number().int().min(1, 'At least 1 item required'),
-  priceTotal: z.number().min(0, 'Price must be non-negative'),
-  pickupLocation: z.object({
-    name: z.string().min(1, 'Pickup location name is required'),
-    address: z.string().min(1, 'Pickup address is required'),
-    city: z.string().min(1, 'Pickup city is required'),
-    state: z.string().min(2, 'Pickup state is required'),
-    zip: z.string().optional(),
-    phone: z.string().optional(),
-  }),
-  dropOffLocation: z.object({
-    name: z.string().min(1, 'Drop-off location name is required'),
-    address: z.string().min(1, 'Drop-off address is required'),
-    city: z.string().min(1, 'Drop-off city is required'),
-    state: z.string().min(2, 'Drop-off state is required'),
-    zip: z.string().optional(),
-    instructions: z.string().optional(),
-    recipient: z.object({
-      name: z.string().min(1, 'Recipient name is required'),
-      phone: z.string().min(10, 'Valid phone number is required'),
-    }),
-  }),
-  metadata: z.record(z.string(), z.unknown()).optional(),
-});
-
-type UpdateOrderRequest = z.infer<typeof UpdateOrderSchema>;
+// Validation schema — shared with /draft (see _lib/order-schema.ts) plus the
+// order id. An update is a full replace: optional fields it leaves out are
+// cleared, except manifestUrl, whose stored copy is kept.
 
 interface UpdateOrderResponse {
   id: string;
@@ -104,7 +82,9 @@ export async function POST(request: NextRequest) {
     // (a chunked body has no Content-Length to check up front).
     const read = await readJsonBody(request);
     if (!read.ok) return read.response;
-    const requestBody = read.body as UpdateOrderRequest;
+    // Partners without the v0.5 order fields (CaterValley) keep their old
+    // behavior: those inputs are dropped before validation.
+    const requestBody = stripUnsupportedOrderFields(read.body, partner.slug);
 
     const validationResult = UpdateOrderSchema.safeParse(requestBody);
     if (!validationResult.success) {
@@ -182,6 +162,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Agreed pickup time (optional): must be earlier than the delivery.
+    // Left out, the order goes back to the default of delivery − 45 min.
+    const pickup = resolvePickupTime(
+      validatedData.deliveryDate,
+      validatedData.deliveryTime,
+      validatedData.pickupTime
+    );
+    if (!pickup.ok) {
+      return NextResponse.json({ status: 'ERROR', message: pickup.message }, { status: 422 });
+    }
+    const pickupTime = pickup.pickupTime;
+
     // 5. Fast-path duplicate check on rename (excluding current order and
     //    soft-deleted rows). The DB unique constraint at update time is
     //    the authoritative race-safe guard (handled in catch block below).
@@ -238,7 +230,8 @@ export async function POST(request: NextRequest) {
     const deliveryDateTime = new Date(
       localTimeToUtc(validatedData.deliveryDate, validatedData.deliveryTime)
     );
-    const pickupTime = calculatePickupTime(validatedData.deliveryDate, validatedData.deliveryTime);
+    const details = partnerOrderDetails(validatedData);
+    const manifestUrl = validatedData.manifestUrl;
 
     let updatedOrder;
     try {
@@ -259,12 +252,17 @@ export async function POST(request: NextRequest) {
             pickupDateTime: new Date(pickupTime),
             arrivalDateTime: deliveryDateTime,
             clientAttention: validatedData.dropOffLocation.recipient.name,
-            pickupNotes: `${partner.displayName} Order - Pickup from: ${validatedData.pickupLocation.name}`,
+            pickupNotes: buildPickupNotes(partner.displayName, validatedData.pickupLocation),
             specialNotes: usedFallbackDistance
               ? `${validatedData.dropOffLocation.instructions || ''}\n[FALLBACK DISTANCE: ${distance}mi - Manual review needed]`.trim()
               : validatedData.dropOffLocation.instructions || '',
             deliveryCost: pricingResult.deliveryFee,
             deliveryDistance: distance,
+            driverCheckInCode: details.driverCheckInCode,
+            driverCheckInPhone: details.driverCheckInPhone,
+            partnerItems: details.partnerItems ?? Prisma.DbNull,
+            // Left out = keep the manifest we already hold.
+            ...(manifestUrl ? { manifestUrl } : {}),
             updatedAt: new Date(),
           },
           include: {
@@ -282,6 +280,16 @@ export async function POST(request: NextRequest) {
         });
       }
       throw error;
+    }
+
+    // Make sure we hold a copy of this link: a no-op when we already do, a
+    // retry when an earlier download failed, a replacement when the link is
+    // new. Runs after the response, never inline.
+    if (manifestUrl) {
+      const orderId = updatedOrder.id;
+      runAfterResponse('partner-manifest', () =>
+        syncPartnerManifest({ orderId, sourceUrl: manifestUrl })
+      );
     }
 
     const response: UpdateOrderResponse = {

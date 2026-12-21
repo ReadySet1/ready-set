@@ -35,6 +35,8 @@ import {
 } from '@/lib/services/partnerWebhookService';
 import { runAfterResponse } from '@/lib/api/after-response';
 import { settle, unwrap } from '@/utils/settle';
+import { canReadOrder } from '@/lib/orders/order-read-access';
+import { withAuth } from '@/lib/auth-middleware';
 import {
   resolveOpenShiftIdForDriver,
   resolveOpenShiftIdForUser,
@@ -187,20 +189,17 @@ export async function GET(
   try {
     // Await params before accessing its properties
     const resolvedParams = await params;
-        
-    // Initialize Supabase client
-    const supabase = await createClient();
-    
-    // Get user session from Supabase
-    const { data: { user } } = await supabase.auth.getUser();
 
-    // Check if user is authenticated
-    if (!user || !user.id) {
-      console.error("Unauthorized access attempt to order API");
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    // Bearer token when an Authorization header is sent (native wrapper apps);
+    // the cookie session is used only when no header is sent, so a rejected
+    // token is a 401 with no cookie retry. withAuth also resolves the caller's
+    // role: 403 when the user has no profile role.
+    const auth = await withAuth(request);
+    if (!auth.success) {
+      return auth.response!;
     }
+    const { user } = auth.context;
 
-        
     // Extract order_number from params and decode it properly
     const { order_number: encodedOrderNumber } = resolvedParams;
     const order_number = decodeURIComponent(encodedOrderNumber);
@@ -236,8 +235,12 @@ export async function GET(
       },
     });
 
+    // Read from the Prisma results: the hand-written Order type omits dispatches.
+    let assignedDriverIds: Array<string | undefined> = [];
+
     if (cateringRequest) {
       order = { ...cateringRequest, order_type: "catering" };
+      assignedDriverIds = cateringRequest.dispatches.map((d) => d.driver?.id);
     } else {
       // If not found, try to find on-demand order using case-insensitive search and check soft delete
       const onDemandOrder = await prisma.onDemand.findFirst({
@@ -272,10 +275,23 @@ export async function GET(
 
       if (onDemandOrder) {
         order = { ...onDemandOrder, order_type: "on_demand" };
+        assignedDriverIds = onDemandOrder.dispatches.map((d) => d.driver?.id);
       }
     }
 
     if (order) {
+      // Staff, owner or assigned driver only. Others get the same 404 as a
+      // missing order so order numbers can't be probed.
+      const mayRead = canReadOrder({
+        callerId: user.id,
+        callerType: user.type,
+        orderUserId: order.userId,
+        assignedDriverIds,
+      });
+      if (!mayRead) {
+        return NextResponse.json({ message: "Order not found" }, { status: 404 });
+      }
+
       const serializedOrder = serializeOrder(order);
 
       // Enrich with delivery stage timestamps from the Delivery tracking model
@@ -404,14 +420,20 @@ export async function PATCH(
     // The catering lookup, the on-demand lookup and the caller's role lookup
     // are independent, so they are issued together (one round trip instead of
     // up to three — the database is ~150 ms from the app server). Catering
-    // still wins when both tables match. The role lookup's outcome is only
-    // consulted where it was before (after the 404 check).
+    // still wins when both tables match. The role lookup's error is checked
+    // before the missing-order 404; its role is used after it. A soft-deleted
+    // profile matches no row, so its caller is treated as having no profile.
     let existingOrder: Order | null = null;
     let orderType: 'catering' | 'on_demand' = 'catering';
 
     const callerProfileLookup = settle(
       (async () =>
-        supabase.from('profiles').select('type').eq('id', user.id).single())()
+        supabase
+          .from('profiles')
+          .select('type')
+          .eq('id', user.id)
+          .is('deletedAt', null)
+          .single())()
     );
 
     const cateringLookup = prisma.cateringRequest.findFirst({
@@ -471,7 +493,30 @@ export async function PATCH(
       orderType = 'on_demand';
     }
 
+    // A failed role lookup (anything but "no row") is a server error, checked
+    // before the missing-order 404 so the answer doesn't depend on whether the
+    // order exists. Folding it into the deny path would show a real admin a
+    // false "Order not found".
+    const { data: readerProfile, error: readerProfileError } = unwrap(await callerProfileLookup);
+    if (readerProfileError && readerProfileError.code !== 'PGRST116') {
+      console.error("Caller profile lookup failed on order PATCH:", readerProfileError);
+      return NextResponse.json({ message: "Internal server error" }, { status: 500 });
+    }
+
     if (!existingOrder) {
+      return NextResponse.json({ message: "Order not found" }, { status: 404 });
+    }
+
+    // A caller who cannot read the order gets the same 404 as a missing order,
+    // with or without a profile role, so order numbers can't be probed. Callers
+    // who can read it fall through to the edit and status checks below.
+    const mayRead = canReadOrder({
+      callerId: user.id,
+      callerType: readerProfile?.type,
+      orderUserId: existingOrder.userId,
+      assignedDriverIds: (cateringRequest ?? onDemandOrder)!.dispatches.map((d) => d.driver?.id),
+    });
+    if (!mayRead) {
       return NextResponse.json({ message: "Order not found" }, { status: 404 });
     }
 
@@ -480,8 +525,9 @@ export async function PATCH(
     // references Profile, whose id equals the auth user id. Admins/helpdesk are
     // exempt (they manage all orders). This guards BOTH `driverStatus` and a
     // status-only PATCH (`{ status }`) — the driver client sends the latter on
-    // completion, and without this any authenticated user could drive any order's
-    // status by order number (the role check below only runs for field updates).
+    // completion, and without this any caller who can read the order (e.g. its
+    // owner) could drive its status (the role check below only runs for field
+    // updates).
     let callerIsPrivileged = false;
     if (driverStatus || status) {
       const { data: callerProfile } = unwrap(await callerProfileLookup);

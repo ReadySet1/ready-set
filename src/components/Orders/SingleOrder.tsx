@@ -30,6 +30,8 @@ import OrderDetails from "./ui/OrderDetails";
 import AddressInfo from "./ui/AddressInfo";
 import CustomerInfo from "./ui/CustomerInfo";
 import AdditionalInfo from "./ui/AdditionalInfo";
+import PartnerOrderDetails, { hasPartnerOrderDetails } from "./ui/PartnerOrderDetails";
+import { currentManifestFileUrl } from "@/types/partner-order";
 import DriverAssignmentDialog from "./ui/DriverAssignmentDialog";
 import EditOrderDialog from "./ui/EditOrderDialog";
 import CustomerEditOrderDialog from "./ui/CustomerEditOrderDialog";
@@ -1211,6 +1213,33 @@ const SingleOrder: React.FC<SingleOrderProps> = ({
                 </div>
               </div>
             )}
+
+            {/* Partner order details (CaterCow contract v0.5) */}
+            {order.order_type === "catering" &&
+              hasPartnerOrderDetails({
+                driverCheckInCode: order.driverCheckInCode,
+                driverCheckInPhone: order.driverCheckInPhone,
+                partnerItems: order.partnerItems,
+                manifestUrl: order.manifestUrl,
+              }) && (
+                <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                  <div className="border-b border-slate-100 p-6">
+                    <h2 className="flex items-center gap-2 text-xl font-semibold text-slate-800">
+                      <ClipboardList className="h-5 w-5 text-purple-600" />
+                      Partner Order Details
+                    </h2>
+                  </div>
+                  <div className="p-6">
+                    <PartnerOrderDetails
+                      driverCheckInCode={order.driverCheckInCode}
+                      driverCheckInPhone={order.driverCheckInPhone}
+                      partnerItems={order.partnerItems}
+                      manifestUrl={order.manifestUrl}
+                      storedManifestUrl={currentManifestFileUrl(files)}
+                    />
+                  </div>
+                </div>
+              )}
 
             {/* Proof of Delivery (all POD photos, up to 3) */}
             <ProofOfDeliveryPanel

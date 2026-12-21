@@ -68,7 +68,7 @@ export function useUploadFile({
   const [isUploading, setIsUploading] = useState(false);
   const [progresses, setProgresses] = useState<Record<string, number>>({});
   const [uploadSession, setUploadSession] = useState<UploadSession | null>(null);
-  const [entityId, setEntityId] = useState<string>(initialEntityId || "");
+  const [entityId] = useState<string>(initialEntityId || "");
   const [tempEntityId, setTempEntityId] = useState<string>("");
 
   // Generate a temporary entity ID on initialization if none exists
@@ -541,47 +541,6 @@ export function useUploadFile({
     return entityId || tempEntityId;
   }, [entityId, tempEntityId]);
 
-  // Update the entity ID for all uploaded files (using tempEntityId if needed)
-  const updateEntityId = useCallback(
-    async (newEntityId: string) => {
-      try {
-        
-        // Make an API call to update the entity IDs
-        const response = await fetch("/api/file-uploads/update-entity", {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            oldEntityId: entityId,
-            newEntityId,
-            entityType,
-          }),
-        });
-
-        if (!response.ok) {
-          const errorData = await response.json();
-          throw new Error(errorData.error || "Failed to update entity ID");
-        }
-
-        // Update local state
-        setUploadedFiles((prev) =>
-          prev.map((file) => ({
-            ...file,
-            entityId: newEntityId,
-          })),
-        );
-
-        setEntityId(newEntityId);
-        return true;
-      } catch (error) {
-        console.error("Error updating entity ID:", error);
-        return false;
-      }
-    },
-    [entityId, entityType],
-  );
-
   // Delete a file from Supabase storage and database
   // Delete a file from Supabase storage and database
   const deleteFile = useCallback(
@@ -724,7 +683,6 @@ export function useUploadFile({
     onUpload,
     retryFailedUploads,
     cancelUpload,
-    updateEntityId,
     deleteFile,
     deleteFileWithSupabase,
   };

@@ -1,5 +1,6 @@
 // src/lib/auth.ts
 import { createClient } from "@/utils/supabase/server";
+import { prisma } from "@/utils/prismaDB";
 import { UserType } from "@/types/user";
 import { Database } from "@/types/supabase";
 import type { AuthError, PostgrestError } from "@supabase/supabase-js";
@@ -136,28 +137,28 @@ export async function updateUserRole(userId: string, role: 'VENDOR' | 'CLIENT' |
   return { success: true };
 }
 
+// Reads the role via Prisma rather than the cookie-bound Supabase client, so it
+// works for Bearer-only requests (no session → RLS would hide the row).
+// Roles come only from profiles.type. Never throws: any failure returns null.
+// Prisma bypasses RLS, so userId must be an auth user id the caller already
+// verified (e.g. from supabase.auth.getUser), never request-supplied input.
 export async function getUserRole(userId: string): Promise<string | null> {
-  const supabase = await createClient();
+  try {
+    const profile = await prisma.profile.findFirst({
+      where: { id: userId, deletedAt: null },
+      select: { type: true },
+    });
 
-  // First check in profiles table using the correct ID field
-  const { data: profile, error: profileError } = await supabase
-    .from("profiles")
-    .select("type")
-    .eq("id", userId) // Changed: Use 'id' instead of 'auth_user_id'
-    .single();
+    if (profile?.type) {
+      return profile.type;
+    }
 
-  if (profileError && profileError.code !== 'PGRST116') { // PGRST116 = Row not found, which is okay here
-      console.error("Error fetching profile type:", profileError);
-      // Decide how to handle DB errors - maybe throw or return null
+    console.warn(`Role not found in profile for user ${userId}`);
+    return null;
+  } catch (error) {
+    console.error("Error fetching profile type:", error);
+    return null;
   }
-
-  if (profile?.type) {
-    return profile.type; // Return role from profile if it exists
-  }
-
-  // Roles come only from profiles.type.
-  console.warn(`Role not found in profile for user ${userId}`);
-  return null;
 }
 
 export async function getCurrentUser() {

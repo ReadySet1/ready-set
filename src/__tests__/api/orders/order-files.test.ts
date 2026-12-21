@@ -1,5 +1,6 @@
 // src/__tests__/api/orders/order-files.test.ts
 
+import { createHash } from 'node:crypto';
 import { GET } from '@/app/api/orders/[order_number]/files/route';
 import { prisma } from '@/utils/prismaDB';
 import { createClient } from '@/utils/supabase/server';
@@ -22,9 +23,6 @@ jest.mock('@/utils/prismaDB', () => ({
     onDemand: {
       findFirst: jest.fn(),
     },
-    dispatch: {
-      findFirst: jest.fn(),
-    },
     fileUpload: {
       findMany: jest.fn(),
     },
@@ -33,6 +31,15 @@ jest.mock('@/utils/prismaDB', () => ({
 
 jest.mock('@/utils/supabase/server', () => ({
   createClient: jest.fn(),
+}));
+
+// Signs every path as `signed:<path>` so a file's fileUrl shows it was signed.
+jest.mock('@/lib/signed-url-cache', () => ({
+  getSignedUrlCache: () => ({
+    getBatchSignedUrls: jest.fn(async (_bucket: string, paths: string[]) =>
+      new Map(paths.map((path) => [path, `signed:${path}`])),
+    ),
+  }),
 }));
 
 // The route authenticates through the real `withAuth()` middleware, which
@@ -67,6 +74,9 @@ function signInViaBearerOnly(id: string, role: string, token: string) {
   mockGetUserRole.mockResolvedValue(role);
 }
 
+/** The body of a missing order; callers who cannot read an order get the same. */
+const ORDER_NOT_FOUND = { error: 'Order not found' };
+
 function signedOut() {
   mockGetUser.mockResolvedValue(NO_SESSION);
   mockGetUserRole.mockResolvedValue(null);
@@ -93,6 +103,7 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
       (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
         id: 'order-1',
         userId: 'user-123',
+        dispatches: [],
       });
 
       const mockFiles = [
@@ -145,6 +156,7 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
       (prisma.onDemand.findFirst as jest.Mock).mockResolvedValue({
         id: 'order-2',
         userId: 'user-789',
+        dispatches: [],
       });
 
       const mockFiles = [
@@ -169,6 +181,9 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
 
       expect(data).toHaveLength(1);
       expect(data[0].fileName).toBe('order.pdf');
+      expect(prisma.onDemand.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ deletedAt: null }) }),
+      );
     });
 
     it('should fetch files by SUPER_ADMIN', async () => {
@@ -177,6 +192,7 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
       (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
         id: 'order-1',
         userId: 'user-999',
+        dispatches: [],
       });
 
       (prisma.fileUpload.findMany as jest.Mock).mockResolvedValue([]);
@@ -195,6 +211,7 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
       (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
         id: 'order-1',
         userId: 'user-999',
+        dispatches: [],
       });
 
       (prisma.fileUpload.findMany as jest.Mock).mockResolvedValue([]);
@@ -206,14 +223,14 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
       await expectSuccessResponse(response, 200);
     });
 
-    it('should fetch files for the driver dispatched to the order', async () => {
+    it('should fetch files for a driver on any dispatch of the catering order', async () => {
       signInViaCookie('driver-123', UserType.DRIVER);
 
       (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
         id: 'order-1',
         userId: 'user-999',
+        dispatches: [{ driverId: 'driver-456' }, { driverId: 'driver-123' }],
       });
-      (prisma.dispatch.findFirst as jest.Mock).mockResolvedValue({ id: 'dispatch-1' });
       (prisma.fileUpload.findMany as jest.Mock).mockResolvedValue([]);
 
       const request = createGetRequest('http://localhost:3000/api/orders/CATER-001/files');
@@ -221,10 +238,24 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
       const response = await GET(request, { params: Promise.resolve(params) });
 
       await expectSuccessResponse(response, 200);
-      expect(prisma.dispatch.findFirst).toHaveBeenCalledWith({
-        where: { driverId: 'driver-123', cateringRequestId: 'order-1' },
-        select: { id: true },
+    });
+
+    it('should fetch files for the driver dispatched to the on-demand order', async () => {
+      signInViaCookie('driver-123', UserType.DRIVER);
+
+      (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue(null);
+      (prisma.onDemand.findFirst as jest.Mock).mockResolvedValue({
+        id: 'order-2',
+        userId: 'user-999',
+        dispatches: [{ driverId: 'driver-123' }],
       });
+      (prisma.fileUpload.findMany as jest.Mock).mockResolvedValue([]);
+
+      const request = createGetRequest('http://localhost:3000/api/orders/OD-002/files');
+      const params = { order_number: 'OD-002' };
+      const response = await GET(request, { params: Promise.resolve(params) });
+
+      await expectSuccessResponse(response, 200);
     });
 
     it('should return empty array when order has no files', async () => {
@@ -233,6 +264,7 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
       (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
         id: 'order-1',
         userId: 'user-123',
+        dispatches: [],
       });
 
       (prisma.fileUpload.findMany as jest.Mock).mockResolvedValue([]);
@@ -251,6 +283,7 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
       (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
         id: 'order-1',
         userId: 'user-123',
+        dispatches: [],
       });
 
       (prisma.fileUpload.findMany as jest.Mock).mockResolvedValue([]);
@@ -266,6 +299,7 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
             equals: 'cater-001',
             mode: 'insensitive',
           },
+          deletedAt: null,
         },
         select: expect.any(Object),
       });
@@ -277,6 +311,7 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
       (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
         id: 'order-1',
         userId: 'user-123',
+        dispatches: [],
       });
 
       (prisma.fileUpload.findMany as jest.Mock).mockResolvedValue([]);
@@ -311,8 +346,8 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
       (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
         id: 'order-1',
         userId: 'user-999',
+        dispatches: [{ driverId: 'driver-123' }],
       });
-      (prisma.dispatch.findFirst as jest.Mock).mockResolvedValue({ id: 'dispatch-1' });
 
       const podFile = {
         id: 'file-pod',
@@ -365,64 +400,87 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
   });
 
   describe('🔒 Authorization Tests', () => {
-    beforeEach(() => {
-      // No dispatch assignment by default — the user is not the assigned driver,
-      // so access must fall through to 403 rather than the driver-access path.
-      (prisma.dispatch.findFirst as jest.Mock).mockResolvedValue(null);
-    });
+    // A caller who cannot read the order gets the same 404 as a missing order,
+    // and no files are loaded.
+    const expectSameAsMissingOrder = async (response: Response) => {
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual(ORDER_NOT_FOUND);
+      expect(prisma.fileUpload.findMany).not.toHaveBeenCalled();
+    };
 
-    it('should return 403 when CLIENT tries to access another user order files', async () => {
+    it('should return the missing-order 404 to a CLIENT who does not own the order', async () => {
       signInViaCookie('user-123', UserType.CLIENT);
 
       (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
         id: 'order-1',
         userId: 'user-999', // Different user
+        dispatches: [],
       });
 
       const request = createGetRequest('http://localhost:3000/api/orders/CATER-001/files');
       const params = { order_number: 'CATER-001' };
       const response = await GET(request, { params: Promise.resolve(params) });
 
-      await expectForbidden(response, /do not have permission/i);
+      await expectSameAsMissingOrder(response);
     });
 
-    it('should return 403 when VENDOR tries to access order files', async () => {
+    it('should return the missing-order 404 to a VENDOR who does not own the order', async () => {
       signInViaCookie('user-123', UserType.VENDOR);
 
       (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
         id: 'order-1',
         userId: 'user-999',
+        dispatches: [],
       });
 
       const request = createGetRequest('http://localhost:3000/api/orders/CATER-001/files');
       const params = { order_number: 'CATER-001' };
       const response = await GET(request, { params: Promise.resolve(params) });
 
-      await expectForbidden(response);
+      await expectSameAsMissingOrder(response);
     });
 
-    it('should return 403 when DRIVER tries to access order files', async () => {
+    it('should return the missing-order 404 to a DRIVER with no dispatch on the order', async () => {
       signInViaCookie('user-123', UserType.DRIVER);
 
       (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
         id: 'order-1',
         userId: 'user-999',
+        dispatches: [{ driverId: 'driver-456' }],
       });
 
       const request = createGetRequest('http://localhost:3000/api/orders/CATER-001/files');
       const params = { order_number: 'CATER-001' };
       const response = await GET(request, { params: Promise.resolve(params) });
 
-      await expectForbidden(response);
+      await expectSameAsMissingOrder(response);
     });
 
-    it('should return 403 when a DRIVER with a Bearer token is not dispatched to the order', async () => {
+    it('should return the missing-order 404 to a CLIENT who does not own the on-demand order', async () => {
+      signInViaCookie('user-123', UserType.CLIENT);
+
+      (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue(null);
+      (prisma.onDemand.findFirst as jest.Mock).mockResolvedValue({
+        id: 'order-2',
+        userId: 'user-999',
+        dispatches: [],
+      });
+
+      const request = createGetRequest('http://localhost:3000/api/orders/OD-002/files');
+      const params = { order_number: 'OD-002' };
+      const response = await GET(request, { params: Promise.resolve(params) });
+
+      await expectSameAsMissingOrder(response);
+    });
+
+    it('should return the missing-order 404 to a DRIVER with a Bearer token and no dispatch on the order', async () => {
       // Bearer auth must not widen access: the dispatch check still applies.
       signInViaBearerOnly('driver-123', UserType.DRIVER, 'wrapper-access-token');
 
       (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
         id: 'order-1',
         userId: 'user-999',
+        dispatches: [],
       });
 
       const request = createGetRequest('http://localhost:3000/api/orders/CATER-001/files', {
@@ -431,8 +489,7 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
       const params = { order_number: 'CATER-001' };
       const response = await GET(request, { params: Promise.resolve(params) });
 
-      await expectForbidden(response, /do not have permission/i);
-      expect(prisma.fileUpload.findMany).not.toHaveBeenCalled();
+      await expectSameAsMissingOrder(response);
     });
   });
 
@@ -449,7 +506,8 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
       const params = { order_number: 'NONEXISTENT' };
       const response = await GET(request, { params: Promise.resolve(params) });
 
-      await expectErrorResponse(response, 404, /Order not found/i);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual(ORDER_NOT_FOUND);
     });
   });
 
@@ -474,6 +532,7 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
       (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
         id: 'order-1',
         userId: 'user-123',
+        dispatches: [],
       });
 
       (prisma.fileUpload.findMany as jest.Mock).mockRejectedValue(
@@ -497,6 +556,7 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
       (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
         id: 'order-1',
         userId: 'user-123',
+        dispatches: [],
       });
 
       const mockFiles = [
@@ -529,6 +589,7 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
       (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
         id: 'order-1',
         userId: 'user-123',
+        dispatches: [],
       });
 
       (prisma.fileUpload.findMany as jest.Mock).mockResolvedValue([]);
@@ -552,6 +613,70 @@ describe('GET /api/orders/[order_number]/files - Fetch Order Files', () => {
         },
         take: 100,
       });
+    });
+  });
+
+  describe('📎 Partner manifest copies', () => {
+    const LINK_A = 'https://files.catercow.com/manifests/a.pdf';
+    const LINK_B = 'https://files.catercow.com/manifests/b.pdf';
+    /** Storage path of a stored copy of `link`, as partner-manifest.ts names it. */
+    const copyOf = (link: string, ts: number) =>
+      `catering/order-1/manifest-${createHash('sha256').update(link).digest('hex').slice(0, 16)}-${ts}.pdf`;
+
+    function manifestFile(id: string, filePath: string) {
+      return { id, fileName: 'manifest.pdf', category: 'partner-manifest', filePath, cateringRequestId: 'order-1' };
+    }
+
+    async function fetchFiles(manifestUrl: string | null, files: unknown[]) {
+      signInViaCookie('admin-456', UserType.ADMIN);
+      (prisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue({
+        id: 'order-1',
+        userId: 'user-123',
+        manifestUrl,
+        dispatches: [],
+      });
+      (prisma.fileUpload.findMany as jest.Mock).mockResolvedValue(files);
+      const request = createGetRequest('http://localhost:3000/api/orders/CC-001/files');
+      const response = await GET(request, { params: Promise.resolve({ order_number: 'CC-001' }) });
+      return expectSuccessResponse(response, 200);
+    }
+
+    it('reads the order link alongside the id and owner', async () => {
+      await fetchFiles(LINK_B, []);
+      expect(prisma.cateringRequest.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ select: {
+          id: true,
+          userId: true,
+          dispatches: { select: { driverId: true } },
+          manifestUrl: true,
+        } }),
+      );
+    });
+
+    it('marks only the copy of the current link as the current manifest', async () => {
+      const data = await fetchFiles(LINK_B, [
+        manifestFile('copy-a', copyOf(LINK_A, 2)),
+        manifestFile('copy-b', copyOf(LINK_B, 1)),
+        { id: 'file-9', category: 'catering-order', filePath: 'catering/order-1/menu.pdf', cateringRequestId: 'order-1' },
+      ]);
+
+      const byId = Object.fromEntries(data.map((f: { id: string }) => [f.id, f]));
+      expect(byId['copy-a'].isCurrentManifest).toBe(false);
+      expect(byId['copy-b'].isCurrentManifest).toBe(true);
+      expect(byId['copy-b'].fileUrl).toBe(`signed:${copyOf(LINK_B, 1)}`);
+      // Other categories keep their shape.
+      expect(byId['file-9']).not.toHaveProperty('isCurrentManifest');
+      expect(byId['file-9'].fileUrl).toBe('signed:catering/order-1/menu.pdf');
+    });
+
+    it('marks a stale copy as not current when the new link was never stored', async () => {
+      const data = await fetchFiles(LINK_B, [manifestFile('copy-a', copyOf(LINK_A, 1))]);
+      expect(data[0].isCurrentManifest).toBe(false);
+    });
+
+    it('marks no copy as current when the order has no link', async () => {
+      const data = await fetchFiles(null, [manifestFile('copy-a', copyOf(LINK_A, 1))]);
+      expect(data[0].isCurrentManifest).toBe(false);
     });
   });
 });

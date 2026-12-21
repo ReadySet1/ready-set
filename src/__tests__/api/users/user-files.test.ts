@@ -3,6 +3,7 @@
 import { GET as GET_USER_FILES } from '@/app/api/users/[userId]/files/route';
 import { GET as GET_FILES } from '@/app/api/users/files/route';
 import { createClient } from '@/utils/supabase/server';
+import { getUserRole } from '@/lib/auth';
 import { prisma } from '@/utils/prismaDB';
 import { UserType } from '@/types/prisma';
 import {
@@ -25,6 +26,9 @@ jest.mock('@/utils/prismaDB', () => ({
     },
   },
 }));
+
+jest.mock('@/lib/auth', () => ({ getUserRole: jest.fn() }));
+const mockGetUserRole = getUserRole as jest.Mock;
 
 // Test UUIDs - must be valid UUID format since API validates UUID format
 const TEST_USER_ID = 'f47ac10b-58cc-4372-a567-0e02b2c3d479';
@@ -458,10 +462,16 @@ describe('/api/users/[userId]/files and /api/users/files APIs', () => {
   });
 
   describe('GET /api/users/files - Fetch Files with Query Param', () => {
+    // withAuth resolves the caller's role through getUserRole; default to staff.
+    beforeEach(() => {
+      mockGetUserRole.mockResolvedValue('ADMIN');
+    });
+
     describe('✅ Successful Fetch', () => {
       it('should fetch files with userId query parameter', async () => {
-        mockSupabaseClient.auth.getSession.mockResolvedValue({
-          data: { session: { user: { id: TEST_USER_ID } } },
+        mockSupabaseClient.auth.getUser.mockResolvedValue({
+          data: { user: { id: TEST_USER_ID } },
+          error: null,
         });
 
         const mockFiles = [
@@ -492,8 +502,9 @@ describe('/api/users/[userId]/files and /api/users/files APIs', () => {
       });
 
       it('should return files with formatted field names', async () => {
-        mockSupabaseClient.auth.getSession.mockResolvedValue({
-          data: { session: { user: { id: TEST_USER_ID } } },
+        mockSupabaseClient.auth.getUser.mockResolvedValue({
+          data: { user: { id: TEST_USER_ID } },
+          error: null,
         });
 
         const mockFiles = [
@@ -527,8 +538,9 @@ describe('/api/users/[userId]/files and /api/users/files APIs', () => {
       });
 
       it('should order files by uploadedAt descending', async () => {
-        mockSupabaseClient.auth.getSession.mockResolvedValue({
-          data: { session: { user: { id: TEST_USER_ID } } },
+        mockSupabaseClient.auth.getUser.mockResolvedValue({
+          data: { user: { id: TEST_USER_ID } },
+          error: null,
         });
 
         (prisma.fileUpload.findMany as jest.Mock).mockResolvedValue([]);
@@ -549,8 +561,9 @@ describe('/api/users/[userId]/files and /api/users/files APIs', () => {
 
     describe('🔐 Authentication Tests', () => {
       it('should return 401 when no session exists', async () => {
-        mockSupabaseClient.auth.getSession.mockResolvedValue({
-          data: { session: null },
+        mockSupabaseClient.auth.getUser.mockResolvedValue({
+          data: { user: null },
+          error: null,
         });
 
         const request = createGetRequest(
@@ -559,13 +572,58 @@ describe('/api/users/[userId]/files and /api/users/files APIs', () => {
 
         const response = await GET_FILES(request);
         await expectUnauthorized(response);
+        expect(prisma.fileUpload.findMany).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('🔒 Staff role check', () => {
+      beforeEach(() => {
+        mockSupabaseClient.auth.getUser.mockResolvedValue({
+          data: { user: { id: TEST_USER_ID } },
+          error: null,
+        });
+        (prisma.fileUpload.findMany as jest.Mock).mockResolvedValue([]);
+      });
+
+      it.each(['CLIENT', 'DRIVER', 'VENDOR'])('should return 403 for a %s caller', async (role) => {
+        mockGetUserRole.mockResolvedValue(role);
+
+        const response = await GET_FILES(
+          createGetRequest(`http://localhost:3000/api/users/files?userId=${OTHER_USER_ID}`)
+        );
+
+        await expectForbidden(response);
+        expect(prisma.fileUpload.findMany).not.toHaveBeenCalled();
+      });
+
+      it('should return 403 when the caller has no role', async () => {
+        mockGetUserRole.mockResolvedValue(null);
+
+        const response = await GET_FILES(
+          createGetRequest(`http://localhost:3000/api/users/files?userId=${OTHER_USER_ID}`)
+        );
+
+        await expectForbidden(response);
+        expect(prisma.fileUpload.findMany).not.toHaveBeenCalled();
+      });
+
+      it.each(['HELPDESK', 'ADMIN', 'SUPER_ADMIN'])('should allow a %s caller', async (role) => {
+        mockGetUserRole.mockResolvedValue(role);
+
+        const response = await GET_FILES(
+          createGetRequest(`http://localhost:3000/api/users/files?userId=${OTHER_USER_ID}`)
+        );
+
+        await expectSuccessResponse(response, 200);
+        expect(prisma.fileUpload.findMany).toHaveBeenCalled();
       });
     });
 
     describe('✏️ Validation Tests', () => {
       it('should return 400 when userId parameter is missing', async () => {
-        mockSupabaseClient.auth.getSession.mockResolvedValue({
-          data: { session: { user: { id: TEST_USER_ID } } },
+        mockSupabaseClient.auth.getUser.mockResolvedValue({
+          data: { user: { id: TEST_USER_ID } },
+          error: null,
         });
 
         const request = createGetRequest(
@@ -579,8 +637,9 @@ describe('/api/users/[userId]/files and /api/users/files APIs', () => {
 
     describe('❌ Error Handling', () => {
       it('should handle database errors', async () => {
-        mockSupabaseClient.auth.getSession.mockResolvedValue({
-          data: { session: { user: { id: TEST_USER_ID } } },
+        mockSupabaseClient.auth.getUser.mockResolvedValue({
+          data: { user: { id: TEST_USER_ID } },
+          error: null,
         });
 
         (prisma.fileUpload.findMany as jest.Mock).mockRejectedValue(
@@ -596,8 +655,9 @@ describe('/api/users/[userId]/files and /api/users/files APIs', () => {
       });
 
       it('should return error details in response', async () => {
-        mockSupabaseClient.auth.getSession.mockResolvedValue({
-          data: { session: { user: { id: TEST_USER_ID } } },
+        mockSupabaseClient.auth.getUser.mockResolvedValue({
+          data: { user: { id: TEST_USER_ID } },
+          error: null,
         });
 
         (prisma.fileUpload.findMany as jest.Mock).mockRejectedValue(

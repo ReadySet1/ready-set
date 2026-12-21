@@ -109,12 +109,82 @@ describe('pickup confirmation POST', () => {
     expect(res.status).toBe(404);
   });
 
-  it('returns 403 for a driver not assigned to the order', async () => {
-    setupMocks({ role: 'DRIVER' });
-    (mockedPrisma.dispatch.findFirst as jest.Mock).mockResolvedValue(null);
-    const { POST } = await importRoute();
-    const res = await POST(createPostRequest(), params('CAT-001'));
-    expect(res.status).toBe(403);
+  describe('caller checks', () => {
+    const post = async () => {
+      const { POST } = await importRoute();
+      return POST(createPostRequest(), params('CAT-001'));
+    };
+
+    const expectNothingStored = () => {
+      expect(mockedUpload).not.toHaveBeenCalled();
+      expect(mockedPrisma.fileUpload.create as jest.Mock).not.toHaveBeenCalled();
+      expect(mockedPrisma.delivery.upsert as jest.Mock).not.toHaveBeenCalled();
+    };
+
+    it('looks up only an active profile', async () => {
+      await post();
+
+      expect(mockedPrisma.profile.findUnique).toHaveBeenCalledWith({
+        where: { id: 'user-1', deletedAt: null },
+        select: { id: true, type: true },
+      });
+    });
+
+    it('answers 404 to a soft-deleted profile without looking up the order or storing anything', async () => {
+      const deletedDriver = { id: 'user-1', type: 'DRIVER', deletedAt: new Date('2026-11-01T00:00:00Z') };
+      (mockedPrisma.profile.findUnique as jest.Mock).mockImplementation(
+        async ({ where }: { where?: { deletedAt?: unknown } }) =>
+          where && 'deletedAt' in where && where.deletedAt === null ? null : deletedDriver,
+      );
+
+      const res = await post();
+
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual({ success: false, error: 'User profile not found' });
+      expect(mockedPrisma.cateringRequest.findFirst).not.toHaveBeenCalled();
+      expect(mockedPrisma.onDemand.findFirst).not.toHaveBeenCalled();
+      expectNothingStored();
+    });
+
+    it('answers a driver without a dispatch exactly like a missing order', async () => {
+      setupMocks({ role: 'DRIVER' });
+      (mockedPrisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue(null);
+      const missingOrder = await post();
+      expect(missingOrder.status).toBe(404);
+
+      jest.clearAllMocks();
+      setupMocks({ role: 'DRIVER' });
+      (mockedPrisma.dispatch.findFirst as jest.Mock).mockResolvedValue(null);
+      const noDispatch = await post();
+
+      expect(noDispatch.status).toBe(missingOrder.status);
+      expect(await noDispatch.json()).toEqual(await missingOrder.json());
+      expectNothingStored();
+    });
+
+    it('lets a driver with a dispatch on the order record the confirmation', async () => {
+      setupMocks({ role: 'DRIVER' });
+
+      const res = await post();
+
+      expect(res.status).toBe(200);
+      expect(mockedPrisma.dispatch.findFirst).toHaveBeenCalledWith({
+        where: { driverId: 'user-1', cateringRequestId: 'order-123' },
+      });
+      expect(mockedUpload).toHaveBeenCalled();
+      expect(mockedPrisma.fileUpload.create as jest.Mock).toHaveBeenCalled();
+    });
+
+    it('lets an admin record the confirmation without a dispatch on the order', async () => {
+      (mockedPrisma.dispatch.findFirst as jest.Mock).mockResolvedValue(null);
+
+      const res = await post();
+
+      expect(res.status).toBe(200);
+      expect(mockedPrisma.dispatch.findFirst).not.toHaveBeenCalled();
+      expect(mockedUpload).toHaveBeenCalled();
+      expect(mockedPrisma.fileUpload.create as jest.Mock).toHaveBeenCalled();
+    });
   });
 
   it('returns 400 when receivedBy is missing or blank', async () => {

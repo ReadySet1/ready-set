@@ -35,6 +35,16 @@ export {
   isCaterValleyOrder,
 } from './order-utils';
 
+// Request schema + optional order fields (contract v0.5)
+export {
+  DraftOrderSchema,
+  UpdateOrderSchema,
+  resolvePickupTime,
+  buildPickupNotes,
+  partnerOrderDetails,
+  stripUnsupportedOrderFields,
+} from './order-schema';
+
 // Pricing utilities (already existed)
 export { calculateCaterValleyPricing } from './pricing-helper';
 export type { PricingCalculationResult } from './pricing-helper';

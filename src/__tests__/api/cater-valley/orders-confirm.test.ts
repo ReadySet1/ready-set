@@ -5,6 +5,7 @@ import { prisma } from '@/lib/db/prisma';
 import { notifyOrderCreated } from '@/services/orders/notifyOrderCreated';
 import { recordAndDispatchLifecycleEvent } from '@/lib/services/partnerWebhookService';
 import { runAfterResponse } from '@/lib/api/after-response';
+import { syncPartnerManifest } from '@/lib/services/partner-manifest';
 import {
   createPostRequest,
   expectSuccessResponse,
@@ -30,6 +31,9 @@ jest.mock('@/lib/db/prisma', () => {
 jest.mock('@/services/orders/notifyOrderCreated');
 jest.mock('@/lib/services/partnerWebhookService', () => ({
   recordAndDispatchLifecycleEvent: jest.fn(async () => undefined),
+}));
+jest.mock('@/lib/services/partner-manifest', () => ({
+  syncPartnerManifest: jest.fn(async () => ({ status: 'skipped', reason: 'already-stored' })),
 }));
 jest.mock('@/lib/api/after-response', () => ({
   runAfterResponse: jest.fn((_label: string, work: () => Promise<unknown>) => { void work(); }),
@@ -741,6 +745,61 @@ describe('POST /api/cater-valley/orders/confirm - Confirm/Cancel Order', () => {
 
       const response = await POST(request);
       await expectSuccessResponse(response, 200);
+    });
+  });
+
+  describe('CaterCow order fields (contract v0.5)', () => {
+    function confirmRequest() {
+      return new Request('http://localhost:3000/api/cater-valley/orders/confirm', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': 'test-api-key',
+          'partner': 'catervalley',
+        },
+        body: JSON.stringify({ id: mockOrder.id, isAccepted: true }),
+      });
+    }
+
+    it('reports the requested delivery time, not pickup + 45 min, when the pickup was agreed earlier', async () => {
+      (prisma.cateringRequest.findUnique as jest.Mock).mockResolvedValue(mockOrder);
+      (prisma.cateringRequest.update as jest.Mock).mockResolvedValue({
+        ...mockOrder,
+        status: 'CONFIRMED',
+        pickupDateTime: new Date('2026-12-10T18:15:00.000Z'),
+        arrivalDateTime: new Date('2026-12-10T19:30:00.000Z'),
+      });
+
+      const data = await expectSuccessResponse(await POST(confirmRequest()), 200);
+
+      expect(data.estimatedDeliveryTime).toBe('2026-12-10T19:30:00.000Z');
+    });
+
+    it('retries a missing manifest copy after the response', async () => {
+      const manifestUrl = 'https://files.catercow.com/manifests/362704.pdf';
+      (prisma.cateringRequest.findUnique as jest.Mock).mockResolvedValue(mockOrder);
+      (prisma.cateringRequest.update as jest.Mock).mockResolvedValue({
+        ...mockOrder,
+        status: 'CONFIRMED',
+        manifestUrl,
+      });
+
+      await expectSuccessResponse(await POST(confirmRequest()), 200);
+
+      expect(runAfterResponse).toHaveBeenCalledWith('partner-manifest', expect.any(Function));
+      expect(syncPartnerManifest).toHaveBeenCalledWith({
+        orderId: mockOrder.id,
+        sourceUrl: manifestUrl,
+      });
+    });
+
+    it('does not touch manifests for an order without a manifestUrl', async () => {
+      (prisma.cateringRequest.findUnique as jest.Mock).mockResolvedValue(mockOrder);
+      (prisma.cateringRequest.update as jest.Mock).mockResolvedValue({ ...mockOrder, status: 'CONFIRMED' });
+
+      await expectSuccessResponse(await POST(confirmRequest()), 200);
+
+      expect(syncPartnerManifest).not.toHaveBeenCalled();
     });
   });
 });

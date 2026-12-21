@@ -6,10 +6,12 @@
  * - assigned DRIVER, pre-pickup -> 202 PENDING_APPROVAL (a DeliveryReturnRequest
  *   row is created; the assignment is NOT unwound). Idempotent on repeat.
  * - assigned DRIVER, post-pickup -> 409 POST_PICKUP
- * - unassigned driver -> 403
+ * - DRIVER without a dispatch on the order -> the same 404 body as a missing
+ *   order, decided before any branch that depends on the order's state
+ *   (cancelled, terminal, post-pickup).
  * - ADMIN / SUPER_ADMIN / HELPDESK -> 200 immediate return in any non-terminal
- *   state (unchanged pre-approval behavior).
- * - terminal order -> 409; no dispatch rows -> 409 NOT_ASSIGNED; bad reason -> 400
+ *   state (unchanged pre-approval behavior); no dispatch rows -> 409 NOT_ASSIGNED.
+ * - terminal order -> 409; bad reason -> 400
  *
  * The privileged unwind runs in one transaction: mirror tombstone (CANCELLED +
  * deletedAt), dispatch delete, order back to ACTIVE with driverStatus null, and
@@ -30,6 +32,7 @@ jest.mock('@/utils/prismaDB', () => ({
     profile: { findUnique: jest.fn() },
     cateringRequest: { findFirst: jest.fn() },
     onDemand: { findFirst: jest.fn() },
+    dispatch: { findFirst: jest.fn() },
     deliveryReturnRequest: { findFirst: jest.fn() },
   },
 }));
@@ -63,7 +66,7 @@ const mockedNotify = sendDispatchStatusNotification as jest.Mock;
 const makeTx = () => ({
   cateringRequest: { findFirst: jest.fn(), update: jest.fn() },
   onDemand: { findFirst: jest.fn(), update: jest.fn() },
-  dispatch: { findMany: jest.fn(), deleteMany: jest.fn() },
+  dispatch: { findFirst: jest.fn(), findMany: jest.fn(), deleteMany: jest.fn() },
   delivery: { updateMany: jest.fn() },
   orderStatusHistory: { create: jest.fn() },
   deliveryReturnRequest: { findFirst: jest.fn(), create: jest.fn() },
@@ -73,6 +76,20 @@ let tx: ReturnType<typeof makeTx>;
 const DRIVER_ID = 'driver-profile-1';
 const ORDER_ID = 'order-123';
 const REQUEST_ID = 'return-request-1';
+const ORDER_NOT_FOUND_BODY = { success: false, error: 'Order not found' };
+
+type DispatchRow = { id: string; driverId: string | null };
+
+// Answers dispatch.findFirst only when the query filters by the driver AND by
+// this order's link column, so the tests break if either filter is dropped.
+const ownDispatchLookup =
+  (rows: DispatchRow[], orderType: 'catering' | 'on_demand') =>
+  async ({ where }: { where: Record<string, unknown> }) => {
+    const linkKey = orderType === 'catering' ? 'cateringRequestId' : 'onDemandId';
+    if (where?.[linkKey] !== ORDER_ID) return null;
+    const row = rows.find((d) => d.driverId === where.driverId);
+    return row ? { id: row.id } : null;
+  };
 
 const createPostRequest = (
   orderNumber = 'CAT-001',
@@ -97,7 +114,9 @@ interface SetupOpts {
   orderType?: 'catering' | 'on_demand';
   orderStatus?: string;
   driverStatus?: string | null;
-  dispatches?: Array<{ id: string; driverId: string | null }>;
+  dispatches?: DispatchRow[];
+  /** Dispatch rows seen inside the transaction; defaults to `dispatches`. */
+  txDispatches?: DispatchRow[];
   partner?: unknown;
   existingPending?: Record<string, unknown> | null;
 }
@@ -106,6 +125,8 @@ const setupMocks = (opts: SetupOpts = {}) => {
   const role = opts.role ?? 'DRIVER';
   const user = opts.user === undefined ? { id: DRIVER_ID } : opts.user;
   const orderType = opts.orderType ?? 'catering';
+  const dispatches = opts.dispatches ?? [{ id: 'dispatch-1', driverId: DRIVER_ID }];
+  const txDispatches = opts.txDispatches ?? dispatches;
   const order = {
     id: ORDER_ID,
     orderNumber: 'CAT-001',
@@ -134,15 +155,17 @@ const setupMocks = (opts: SetupOpts = {}) => {
       : null,
   );
   (mockedPrisma.deliveryReturnRequest.findFirst as jest.Mock).mockResolvedValue(null);
+  (mockedPrisma.dispatch.findFirst as jest.Mock).mockImplementation(
+    ownDispatchLookup(dispatches, orderType),
+  );
 
   tx = makeTx();
   tx.cateringRequest.findFirst.mockResolvedValue(orderType === 'catering' ? order : null);
   tx.onDemand.findFirst.mockResolvedValue(
     orderType === 'on_demand' ? { ...order, orderNumber: 'OD-001' } : null,
   );
-  tx.dispatch.findMany.mockResolvedValue(
-    opts.dispatches ?? [{ id: 'dispatch-1', driverId: DRIVER_ID }],
-  );
+  tx.dispatch.findFirst.mockImplementation(ownDispatchLookup(txDispatches, orderType));
+  tx.dispatch.findMany.mockResolvedValue(txDispatches);
   tx.delivery.updateMany.mockResolvedValue({ count: 1 });
   tx.dispatch.deleteMany.mockResolvedValue({ count: 1 });
   tx.cateringRequest.update.mockResolvedValue(order);
@@ -216,6 +239,7 @@ describe('return-to-dispatch POST', () => {
     const { POST } = await importRoute();
     const res = await POST(createPostRequest('NOPE'), params('NOPE'));
     expect(res.status).toBe(404);
+    expect(await res.json()).toEqual(ORDER_NOT_FOUND_BODY);
   });
 
   it('returns 400 for an unknown reason', async () => {
@@ -316,24 +340,43 @@ describe('return-to-dispatch POST', () => {
     expect(mockedNotify).not.toHaveBeenCalled();
   });
 
-  it('returns 403 for a driver who is not assigned to the order', async () => {
+  it('answers a driver dispatched to someone else exactly like a missing order', async () => {
     setupMocks({ dispatches: [{ id: 'dispatch-1', driverId: 'someone-else' }] });
     const { POST } = await importRoute();
     const res = await POST(createPostRequest(), params('CAT-001'));
 
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual(ORDER_NOT_FOUND_BODY);
+    expect(mockedPrisma.dispatch.findFirst).toHaveBeenCalledWith({
+      where: { driverId: DRIVER_ID, cateringRequestId: ORDER_ID },
+      select: { id: true },
+    });
     expect(tx.deliveryReturnRequest.create).not.toHaveBeenCalled();
     expect(tx.dispatch.deleteMany).not.toHaveBeenCalled();
   });
 
-  it('returns 409 NOT_ASSIGNED to a driver when no dispatch rows exist', async () => {
+  it('answers a driver like a missing order when the order has no dispatch rows', async () => {
     setupMocks({ dispatches: [] });
     const { POST } = await importRoute();
     const res = await POST(createPostRequest(), params('CAT-001'));
 
-    expect(res.status).toBe(409);
-    const data = await res.json();
-    expect(data.code).toBe('NOT_ASSIGNED');
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual(ORDER_NOT_FOUND_BODY);
+    expect(tx.deliveryReturnRequest.create).not.toHaveBeenCalled();
+  });
+
+  it('answers like a missing order when the dispatch moves to another driver before the request is filed', async () => {
+    setupMocks({ txDispatches: [{ id: 'dispatch-2', driverId: 'someone-else' }] });
+    const { POST } = await importRoute();
+    const res = await POST(createPostRequest(), params('CAT-001'));
+
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual(ORDER_NOT_FOUND_BODY);
+    expect(tx.dispatch.findFirst).toHaveBeenCalledWith({
+      where: { driverId: DRIVER_ID, cateringRequestId: ORDER_ID },
+      select: { id: true },
+    });
+    expect(tx.deliveryReturnRequest.create).not.toHaveBeenCalled();
   });
 
   it('lets an ADMIN return immediately (no approval step) and unwinds the assignment', async () => {
@@ -440,6 +483,20 @@ describe('return-to-dispatch POST', () => {
     expect(tx.deliveryReturnRequest.create).not.toHaveBeenCalled();
   });
 
+  it('answers a driver without a dispatch on a terminal order like a missing order', async () => {
+    setupMocks({
+      orderStatus: 'COMPLETED',
+      driverStatus: 'COMPLETED',
+      dispatches: [{ id: 'dispatch-1', driverId: 'someone-else' }],
+    });
+    const { POST } = await importRoute();
+    const res = await POST(createPostRequest(), params('CAT-001'));
+
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual(ORDER_NOT_FOUND_BODY);
+    expect(tx.deliveryReturnRequest.create).not.toHaveBeenCalled();
+  });
+
   // 2026-08-21 drive finding #8: a driver stuck on a cancelled order must
   // never be told "already cancelled and cannot be returned". Returning a
   // cancelled order is a no-op success that also clears any stale
@@ -456,6 +513,10 @@ describe('return-to-dispatch POST', () => {
       expect(data.status).toBe('CANCELLED');
       expect(data.noop).toBe(true);
       expect(data.orderNumber).toBe('CAT-001');
+      expect(mockedPrisma.dispatch.findFirst).toHaveBeenCalledWith({
+        where: { driverId: DRIVER_ID, cateringRequestId: ORDER_ID },
+        select: { id: true },
+      });
 
       // Stale mirror + dispatch rows are cleared; the order itself is left
       // CANCELLED (never put back in the pool).
@@ -473,6 +534,22 @@ describe('return-to-dispatch POST', () => {
       expect(mockedNotify).not.toHaveBeenCalled();
     });
 
+    it('answers a driver without a dispatch like a missing order and clears nothing', async () => {
+      setupMocks({
+        orderStatus: 'CANCELLED',
+        driverStatus: 'ASSIGNED',
+        dispatches: [{ id: 'dispatch-1', driverId: 'someone-else' }],
+      });
+      const { POST } = await importRoute();
+      const res = await POST(createPostRequest(), params('CAT-001'));
+
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual(ORDER_NOT_FOUND_BODY);
+      expect(mockedPrisma.$transaction).not.toHaveBeenCalled();
+      expect(tx.delivery.updateMany).not.toHaveBeenCalled();
+      expect(tx.dispatch.deleteMany).not.toHaveBeenCalled();
+    });
+
     it('privileged path: responds success/no-op instead of 409', async () => {
       setupMocks({ role: 'ADMIN', orderStatus: 'CANCELLED', driverStatus: null });
       const { POST } = await importRoute();
@@ -482,6 +559,7 @@ describe('return-to-dispatch POST', () => {
       const data = await res.json();
       expect(data.success).toBe(true);
       expect(data.noop).toBe(true);
+      expect(mockedPrisma.dispatch.findFirst).not.toHaveBeenCalled();
       expect(tx.cateringRequest.update).not.toHaveBeenCalled();
       expect(tx.orderStatusHistory.create).not.toHaveBeenCalled();
     });

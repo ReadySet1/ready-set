@@ -5,6 +5,13 @@ import { prisma } from '@/utils/prismaDB';
 import { uploadPickupSignatureImage } from '@/utils/supabase/storage';
 import { DELIVERY_SIGNATURE_CATEGORY } from '@/lib/driver/stage-photos';
 
+function orderNotFoundResponse() {
+  return NextResponse.json(
+    { success: false, error: 'Order not found' },
+    { status: 404 }
+  );
+}
+
 /**
  * POST - Record who received the order at the client (completion stage).
  *
@@ -70,24 +77,22 @@ export async function POST(
     }
 
     if (!orderId || !orderType || !dbOrderNumber) {
-      return NextResponse.json({ success: false, error: 'Order not found' }, { status: 404 });
+      return orderNotFoundResponse();
     }
 
     const orderLink =
       orderType === 'catering' ? { cateringRequestId: orderId } : { onDemandId: orderId };
 
     // A driver may only confirm an order dispatched to them (dispatch.driverId
-    // is the driver's profile id, the same id space as the auth user).
+    // is the driver's profile id, the same id space as the auth user); any
+    // other driver gets the same answer as for a missing order.
     if (user.type === 'DRIVER') {
       const dispatch = await prisma.dispatch.findFirst({
         where: { driverId: user.id, ...orderLink },
         select: { id: true },
       });
       if (!dispatch) {
-        return NextResponse.json(
-          { success: false, error: 'Access denied - not assigned to this order' },
-          { status: 403 }
-        );
+        return orderNotFoundResponse();
       }
     }
 

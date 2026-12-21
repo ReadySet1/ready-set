@@ -34,6 +34,20 @@ const SIZE: Record<Size, string> = {
   lg: "h-driver-action-lg px-6 text-[16.5px] rounded-driver-pip",
 };
 
+/** Classes of a DriverButton, for links that must look and size like one. */
+export function driverButtonClassName({
+  variant = "dark",
+  size = "md",
+  full,
+}: { variant?: Variant; size?: Size; full?: boolean } = {}): string {
+  return cn(
+    "inline-flex items-center justify-center gap-2 border border-transparent transition-all active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50",
+    SIZE[size],
+    VARIANT[variant],
+    full && "w-full",
+  );
+}
+
 /** Driver-themed button. Mirrors the handoff's Btn variants/sizes (≥48px for
  *  md/lg primary controls). */
 export const DriverButton = React.forwardRef<
@@ -56,13 +70,7 @@ export const DriverButton = React.forwardRef<
     <button
       ref={ref}
       disabled={disabled || loading}
-      className={cn(
-        "inline-flex items-center justify-center gap-2 border border-transparent transition-all active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50",
-        SIZE[size],
-        VARIANT[variant],
-        full && "w-full",
-        className,
-      )}
+      className={cn(driverButtonClassName({ variant, size, full }), className)}
       {...props}
     >
       {loading ? <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.5} /> : null}

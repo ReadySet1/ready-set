@@ -16,6 +16,10 @@ interface HasHeaders {
  * keeps those flows working; the cookie path is unchanged for callers that
  * don't send a token. Mirrors the transport order in withAuth
  * (src/lib/auth-middleware.ts).
+ *
+ * The cookie retry is kept on purpose for the driver write routes (photos,
+ * signature, return): a failed upload in the field costs more than a
+ * single-transport rule.
  */
 export async function getRequestUser(request: HasHeaders): Promise<User | null> {
   const supabase = await createClient();
@@ -29,4 +33,23 @@ export async function getRequestUser(request: HasHeaders): Promise<User | null> 
 
   const { data } = await supabase.auth.getUser();
   return data.user;
+}
+
+/**
+ * Resolve the authenticated user of a route-handler request from exactly one
+ * transport: the `Authorization: Bearer` token when one is sent, otherwise the
+ * session cookies (including when the Authorization header is not a Bearer
+ * token). A rejected token resolves to null; the cookies are not tried.
+ */
+export async function getRequestUserWithoutFallback(
+  request: HasHeaders
+): Promise<User | null> {
+  const supabase = await createClient();
+
+  const authHeader = request.headers.get('authorization');
+  const { data, error } = authHeader?.startsWith('Bearer ')
+    ? await supabase.auth.getUser(authHeader.slice('Bearer '.length))
+    : await supabase.auth.getUser();
+
+  return error ? null : data.user;
 }

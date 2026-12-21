@@ -2,10 +2,10 @@
 
 **Audience:** CaterCow Engineering
 **Status:** Reflects current Ready Set implementation
-**Last Updated:** 2026-11-04
-**Version:** 0.4
+**Last Updated:** 2026-12-08
+**Version:** 0.5
 
-> This document describes the API contract between CaterCow and Ready Set as currently implemented. v0.2 reconciles field names and response shapes with the live routes (previous v0.1 drafted-but-not-yet-built shapes that drifted from what shipped). v0.3 makes status-webhook retries durable: every non-2xx response (4xx included), timeout or connection error is retried on the schedule in [Delivery and retries](#delivery-and-retries), so expect at-least-once delivery. v0.4 documents `GET /orders/{id}`, sends `CANCELLED` when Ready Set cancels or deletes an order, and aligns the documented limits, error shapes and webhook `location` with the live routes — see the [Changelog](#changelog). All endpoints below have been deployed to staging and are ready for CaterCow's integration testing.
+> This document describes the API contract between CaterCow and Ready Set as currently implemented. v0.2 reconciles field names and response shapes with the live routes (previous v0.1 drafted-but-not-yet-built shapes that drifted from what shipped). v0.3 makes status-webhook retries durable: every non-2xx response (4xx included), timeout or connection error is retried on the schedule in [Delivery and retries](#delivery-and-retries), so expect at-least-once delivery. v0.4 documents `GET /orders/{id}`, sends `CANCELLED` when Ready Set cancels or deletes an order, and aligns the documented limits, error shapes and webhook `location` with the live routes. v0.5 adds six optional order fields on draft and update: an agreed pickup time, pickup instructions, a drop-off unit, a driver check-in, the manifest items and a manifest PDF link (see [Optional order fields](#optional-order-fields-v05)) — see the [Changelog](#changelog). All endpoints below have been deployed to staging and are ready for CaterCow's integration testing.
 
 ---
 
@@ -86,6 +86,7 @@ Idempotency-Key: 7c4d2e8a-1f9b-4a0e-9c3d-5e6f7a8b9c0d
   // Scheduling
   deliveryDate: string;           // "YYYY-MM-DD"
   deliveryTime: string;           // "HH:MM" (24-hour, Pacific Time)
+  pickupTime?: string;            // "HH:MM" (24-hour, Pacific Time), same day — agreed pickup time (v0.5)
 
   // Order details
   totalItem: number;              // Headcount (number of people)
@@ -99,6 +100,7 @@ Idempotency-Key: 7c4d2e8a-1f9b-4a0e-9c3d-5e6f7a8b9c0d
     state: string;                // 2-letter code, e.g. "CA"
     zip?: string;
     phone?: string;
+    instructions?: string;        // e.g. "Right next to Peet's Coffee" (v0.5)
   };
 
   // Drop-off location (end customer)
@@ -108,6 +110,7 @@ Idempotency-Key: 7c4d2e8a-1f9b-4a0e-9c3d-5e6f7a8b9c0d
     city: string;
     state: string;
     zip?: string;
+    unit?: string;                // Unit, suite or floor, e.g. "Floor 3" (v0.5)
     instructions?: string;        // e.g. "Leave at front desk"
     recipient: {
       name: string;
@@ -115,9 +118,24 @@ Idempotency-Key: 7c4d2e8a-1f9b-4a0e-9c3d-5e6f7a8b9c0d
     };
   };
 
+  // Driver check-in (v0.5): the code the driver texts when on the way
+  driverCheckIn?: {
+    code: string;
+    phone: string;                // number the driver texts the code to
+  };
+
+  // Manifest (v0.5)
+  items?: Array<{                 // one entry per manifest line
+    quantity: number;             // positive whole number
+    name: string;
+  }>;
+  manifestUrl?: string;           // long-lived https link to the manifest PDF
+
   metadata?: Record<string, unknown>;
 }
 ```
+
+All fields marked v0.5 are optional; a request without them behaves exactly as before. See [Optional order fields](#optional-order-fields-v05) for what each one does.
 
 ### Response (201 Created)
 
@@ -129,7 +147,7 @@ On success, returns HTTP **201 Created**:
   id: string;                       // UUID — use for /orders/update and /orders/confirm
   deliveryPrice: number;            // Final delivery fee charged to the partner (USD)
   totalPrice: number;               // deliveryPrice + priceTotal (convenience)
-  estimatedPickupTime: string;      // ISO 8601 UTC — when the driver is expected to pick up
+  estimatedPickupTime: string;      // ISO 8601 UTC — your pickupTime when sent, otherwise delivery − 45 min
 
   breakdown?: {
     basePrice: number;              // Base delivery fee component before adjustments
@@ -184,7 +202,47 @@ On error, returns one of the codes in the [Error Codes](#error-codes) section wi
 }
 ```
 
-**Response (HTTP 201):**
+**Same request with the v0.5 fields:**
+```json
+{
+  "orderCode": "CC-12345",
+  "deliveryDate": "2026-05-15",
+  "deliveryTime": "11:30",
+  "pickupTime": "10:45",
+  "totalItem": 30,
+  "priceTotal": 850.00,
+  "pickupLocation": {
+    "name": "Tasty Catering Co.",
+    "address": "123 Main St",
+    "city": "San Francisco",
+    "state": "CA",
+    "zip": "94102",
+    "phone": "415-555-0100",
+    "instructions": "Right next to Peet's Coffee"
+  },
+  "dropOffLocation": {
+    "name": "Acme Corp HQ",
+    "address": "500 Market St",
+    "city": "San Francisco",
+    "state": "CA",
+    "zip": "94105",
+    "unit": "Floor 3",
+    "instructions": "Loading dock, ring bell #3",
+    "recipient": {
+      "name": "Jane Smith",
+      "phone": "415-555-0200"
+    }
+  },
+  "driverCheckIn": { "code": "4821", "phone": "415-555-0300" },
+  "items": [
+    { "quantity": 2, "name": "Carnitas tray" },
+    { "quantity": 1, "name": "Chips & salsa" }
+  ],
+  "manifestUrl": "https://example.com/manifests/CC-12345.pdf"
+}
+```
+
+**Response (HTTP 201)** to the first request:
 ```json
 {
   "status": "SUCCESS",
@@ -214,6 +272,8 @@ Only an order you have not confirmed yet can be updated. Once confirmed, the ord
 
 Update is a **full-body replace**, not a partial update. Send every field exactly as you would for `/orders/draft`, plus the `id` returned from the original draft. Fields you don't intend to change should be sent with their current value. Sending a partial body will return `400 Bad Request`.
 
+The optional v0.5 fields follow the same rule: one left out of an update is cleared (`pickupTime` left out goes back to the default delivery − 45 min). The one exception is `manifestUrl`: leaving it out keeps the manifest we already hold; sending a different URL replaces it.
+
 ```ts
 {
   id: string;                       // UUID returned from /orders/draft
@@ -222,8 +282,12 @@ Update is a **full-body replace**, not a partial update. Send every field exactl
   deliveryTime: string;             // Required
   totalItem: number;                // Required
   priceTotal: number;               // Required
+  pickupTime?: string;              // Optional fields as in draft (v0.5)
   pickupLocation: { /* full shape same as draft, all required fields */ };
   dropOffLocation: { /* full shape same as draft, all required fields */ };
+  driverCheckIn?: { code: string; phone: string };
+  items?: Array<{ quantity: number; name: string }>;
+  manifestUrl?: string;
   metadata?: Record<string, unknown>;
 }
 ```
@@ -242,6 +306,25 @@ Same shape as `/orders/draft` response, but returned with HTTP **200 OK** instea
   breakdown?: { /* same as draft */ };
 }
 ```
+
+---
+
+## Optional order fields (v0.5)
+
+Six optional fields on `/orders/draft` and `/orders/update`. Requests without them keep working unchanged.
+
+| Field | Format and limits | What Ready Set does with it |
+|-------|-------------------|-----------------------------|
+| `pickupTime` | `"HH:MM"`, 24-hour, Pacific Time, same day as `deliveryDate`. Must be earlier than `deliveryTime`, otherwise `422`. | The agreed pickup time. Replaces our default (delivery − 45 min) and is returned as `estimatedPickupTime`. |
+| `pickupLocation.instructions` | Text, up to 500 characters. | Shown to the driver and dispatch with the pickup notes. |
+| `dropOffLocation.unit` | Text, up to 50 characters (unit, suite or floor). | Shown on the drop-off address line. |
+| `driverCheckIn` | `{ code, phone }`, both required once the object is sent; code up to 50 characters, phone 7 to 30. | Shown to the driver with a one-tap link to text the code to that number. |
+| `items` | Up to 200 lines of `{ quantity, name }`; `quantity` a positive whole number, `name` 1 to 200 characters. | Listed for the driver to check nothing is missing at pickup. Not compared with `totalItem`. |
+| `manifestUrl` | An `https` URL, up to 2048 characters. Anything else is rejected with `400`. | We download the PDF and keep our own copy attached to the order (see below). |
+
+**Manifest PDF.** We download `manifestUrl` after responding, so the draft or update never waits for it. The file must be a PDF of at most **10 MB**, reachable over `https` without authentication, with at most 3 redirects. We accept `Content-Type: application/pdf`, `application/octet-stream` or no `Content-Type`, as long as the file itself starts with `%PDF-`; anything else (for example `text/html`) is not stored. We keep our own copy, so the link only has to stay valid until we have downloaded it. A failed download never fails the order: we keep the URL and retry on your next update and again when you confirm. `GET /orders/{id}` reports `manifestStored: true` once our copy is in place.
+
+To correct a manifest, send an update with the new URL **before you confirm the order**: we replace our copy with the new file. After confirm, `/orders/update` returns `422` like any other change; contact Ready Set dispatch instead.
 
 ---
 
@@ -272,7 +355,7 @@ Same shape as `/orders/draft` response, but returned with HTTP **200 OK** instea
   orderNumber: string;              // Ready Set's prefixed order number, e.g. "CC-12345"
 
   // Present when status === "CONFIRMED"
-  estimatedDeliveryTime?: string;   // ISO 8601 UTC — when delivery is expected to complete
+  estimatedDeliveryTime?: string;   // ISO 8601 UTC — the requested delivery time (deliveryDate + deliveryTime)
   driverAssignment?: {
     expectedAssignmentTime: string; // ISO 8601 UTC — when a driver is expected to be assigned
     trackingAvailable: boolean;     // true once driver assignment unlocks live tracking
@@ -314,6 +397,8 @@ No body. Same `partner` + `x-api-key` headers as every other endpoint; `{id}` is
       | "ARRIVED" | "DELIVERED" | "CANCELLED"
       | null;                       // null until the first lifecycle event (CONFIRMED doesn't count)
     deliveryDate: string | null;    // ISO 8601 UTC delivery date-time
+    estimatedPickupTime: string | null; // ISO 8601 UTC — the pickup time we hold (your pickupTime or the default) (v0.5)
+    manifestStored: boolean;        // true once we hold our own copy of your manifest PDF (v0.5)
     events: Array<{                 // Up to the 10 most recent events, newest first
       status: string;               // A lifecycleStatus value, or "CONFIRMED" (your confirm;
                                     // never sent as a webhook)
@@ -411,7 +496,7 @@ Every quote returned by `/orders/draft` and `/orders/update` includes:
 
 - `deliveryPrice` — the final fee charged to the partner for the delivery
 - `totalPrice` — `deliveryPrice + priceTotal` (convenience field)
-- `estimatedPickupTime` — ISO 8601 UTC, when the driver is expected to arrive at pickup
+- `estimatedPickupTime` — ISO 8601 UTC, when the driver is expected to arrive at pickup: your `pickupTime` when sent, otherwise delivery − 45 min
 - `breakdown.basePrice` — base cost component before any distance-based adjustments
 - `breakdown.mileageFee` — distance-based surcharge (if applicable)
 - `breakdown.dailyDriveDiscount` — same-day-volume discount (if applicable)
@@ -452,8 +537,9 @@ Delivery fee is typically calculated as the **lesser** of headcount tier or food
 - `dropOffLocation.recipient.{name, phone}` — phone min 10 digits
 
 ### Optional fields
-- `pickupLocation.{zip, phone}`
-- `dropOffLocation.{zip, instructions}`
+- `pickupLocation.{zip, phone, instructions}`
+- `dropOffLocation.{zip, unit, instructions}`
+- `pickupTime`, `driverCheckIn`, `items`, `manifestUrl` (v0.5 — limits in [Optional order fields](#optional-order-fields-v05))
 - `metadata`
 
 ### Constraints
@@ -468,14 +554,14 @@ Delivery fee is typically calculated as the **lesser** of headcount tier or food
 |------|--------------|---------|
 | 200 | `SUCCESS` / `CONFIRMED` / `CANCELLED` | Request succeeded (update, confirm, get) |
 | 201 | `SUCCESS` | Order draft created (draft endpoint only) |
-| 400 | `ERROR` | Invalid request payload — `message` describes the failure; `details` includes field-level errors (Zod-formatted) |
+| 400 | `ERROR` | Invalid request payload — `message` describes the failure; `details` includes field-level errors (Zod-formatted). Includes a `manifestUrl` that is not `https`. |
 | 401 | `ERROR` | Missing or invalid auth headers |
 | 403 | `ERROR` | The order belongs to another partner |
 | 404 | `ERROR` | Order not found (update / confirm / get) |
 | 409 | `ERROR` | Draft: duplicate `orderCode` for this partner — an active order with the same code already exists. The conflicting order's `id` is included in `details.existingOrderId` (see below). Treat this as a successful idempotent retry: use the existing `id` for subsequent update / confirm calls. `details` is absent when the code belonged to an order that was since deleted; codes are not reusable. Update: renaming to an `orderCode` another active order already uses (no `details`). |
 | 413 | `ERROR` | Request body exceeds the 256 KB size limit |
 | 415 | `ERROR` | Wrong `Content-Type` (must be `application/json`) |
-| 422 | `ERROR` | Pricing calculation failed — typically a malformed pickup / drop-off address. Retry with corrected values. Also returned when the order can no longer be updated or confirmed (its status, or it was already confirmed) and when the delivery time is not available. |
+| 422 | `ERROR` | Pricing calculation failed — typically a malformed pickup / drop-off address. Retry with corrected values. Also returned when the order can no longer be updated or confirmed (its status, or it was already confirmed), when the delivery time is not available, and when `pickupTime` is not earlier than `deliveryTime`. |
 | 429 | `ERROR` | Rate limit exceeded — see [Rate Limiting](#rate-limiting). Response includes a `Retry-After` header (seconds) indicating when to retry. |
 | 500 | `ERROR` | Internal error — please retry (idempotent via `Idempotency-Key`) or contact support |
 
@@ -551,6 +637,14 @@ Ready Set will provide:
 ---
 
 ## Changelog
+
+### v0.5 (2026-12-08)
+- Added six optional fields to `/orders/draft` and `/orders/update`: `pickupTime`, `pickupLocation.instructions`, `dropOffLocation.unit`, `driverCheckIn`, `items` and `manifestUrl`. Requests without them behave as before. See [Optional order fields](#optional-order-fields-v05).
+- `pickupTime` is the agreed pickup time (24-hour, Pacific Time, same day as the delivery) and replaces the default of delivery − 45 min; `estimatedPickupTime` returns it. A `pickupTime` that is not earlier than `deliveryTime` returns `422`.
+- `manifestUrl`: https only (`400` otherwise). We keep our own copy of the PDF (10 MB max; `application/pdf`, `application/octet-stream` or no content type, and the file must start with `%PDF-`). A failed download never fails the order and is retried on the next update and on confirm. A corrected manifest (new URL) is accepted until you confirm; after that, update returns `422`.
+- `/orders/update` clears an optional field you leave out, except `manifestUrl`, whose stored copy is kept.
+- `GET /orders/{id}` now returns `estimatedPickupTime` and `manifestStored`.
+- `/orders/confirm`: `estimatedDeliveryTime` is now the requested delivery time. It was pickup + 45 min, which only matched while pickup was always delivery − 45 min.
 
 ### v0.4 (2026-11-04)
 - Added `GET /orders/{id}` (Endpoint 4): current order state plus the 10 most recent status events, for resyncing after a missed webhook. The webhook is now Endpoint 5.

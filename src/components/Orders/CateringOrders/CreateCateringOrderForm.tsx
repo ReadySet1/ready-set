@@ -128,7 +128,6 @@ export const CreateCateringOrderForm: React.FC<
     progresses,
     isUploading,
     tempEntityId,
-    updateEntityId,
     deleteFile,
   } = useUploadFile({
     bucketName: "fileUploader",
@@ -394,11 +393,6 @@ export const CreateCateringOrderForm: React.FC<
       );
       
       if (result.success) {
-        // If we have uploaded files, update their entity ID
-        if (uploadedFiles.length > 0 && result.orderId) {
-                    await updateEntityId(result.orderId);
-        }
-
         alert("Order created successfully!");
         if (result.orderNumber) {
           router.push(

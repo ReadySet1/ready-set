@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@/utils/supabase/server";
 import { prisma } from "@/utils/prismaDB";
+import { withAuth } from "@/lib/auth-middleware";
+import { canReadOrder } from "@/lib/orders/order-read-access";
 
 /**
  * GET /api/orders/[order_number]/driver-location
  *
- * Returns the current location of the assigned driver for an order.
- * Accessible by vendors/clients viewing their own orders, or admins.
+ * Returns the current location of the driver on the order's latest dispatch.
+ * Readable by staff, the order's owner, or the driver on the latest dispatch;
+ * other callers get the same 404 as a missing order.
  */
 export async function GET(
   request: NextRequest,
@@ -14,19 +16,21 @@ export async function GET(
 ) {
   try {
     const resolvedParams = await params;
-    const supabase = await createClient();
 
-    // Get user session
-    const { data: { user } } = await supabase.auth.getUser();
-
-    if (!user || !user.id) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    // Bearer token when an Authorization header is sent (native wrapper apps);
+    // the cookie session is used only when no header is sent, so a rejected
+    // token is a 401 with no cookie retry. withAuth also resolves the caller's
+    // role: 403 when the user has no profile role.
+    const auth = await withAuth(request);
+    if (!auth.success) {
+      return auth.response!;
     }
+    const { user } = auth.context;
 
     const orderNumber = decodeURIComponent(resolvedParams.order_number);
 
-    // Find the order and its assigned driver
-    // Access control matches the main order API - any authenticated user can view
+    // Load only the latest dispatch: its driver is the one tracked and the
+    // only driver who may read this location.
     // Try catering first
     let order = await prisma.cateringRequest.findFirst({
       where: {
@@ -73,7 +77,17 @@ export async function GET(
       });
     }
 
-    if (!order) {
+    // Staff, owner or the latest dispatch's driver only. Others get the same
+    // 404 as a missing order so order numbers can't be probed.
+    if (
+      !order ||
+      !canReadOrder({
+        callerId: user.id,
+        callerType: user.type,
+        orderUserId: order.userId,
+        assignedDriverIds: [order.dispatches[0]?.driverId],
+      })
+    ) {
       return NextResponse.json(
         { error: "Order not found or access denied" },
         { status: 404 }

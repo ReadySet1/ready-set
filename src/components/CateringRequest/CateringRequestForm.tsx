@@ -379,7 +379,6 @@ const CateringRequestForm: React.FC<CateringRequestFormProps> = ({
     progresses,
     isUploading,
     tempEntityId,
-    updateEntityId,
     deleteFile,
   } = useUploadFile({
     bucketName: "fileUploader",
@@ -560,20 +559,6 @@ const CateringRequestForm: React.FC<CateringRequestFormProps> = ({
           console.error("API error response:", responseData);
           setErrorMessage(responseData.message || "Failed to submit order");
           return;
-        }
-      }
-
-      
-      // IMPORTANT FIX: Update the file entity IDs to link them to the catering request
-      if (responseData.orderId && uploadedFiles.length > 0) {
-                try {
-          await updateEntityId(responseData.orderId);
-                  } catch (fileUpdateError) {
-          console.error(
-            "Error linking files to catering request:",
-            fileUpdateError,
-          );
-          // Don't fail the whole submission, just log the error
         }
       }
 

@@ -111,6 +111,7 @@ describe('/api/orders/[order_number] PATCH API - Edit Order', () => {
       from: jest.fn().mockReturnValue({
         select: jest.fn().mockReturnValue({
           eq: jest.fn().mockReturnValue({
+            is: jest.fn().mockReturnThis(),
             single: jest.fn().mockResolvedValue({
               data: { type: 'ADMIN' },
               error: null,
@@ -132,6 +133,7 @@ describe('/api/orders/[order_number] PATCH API - Edit Order', () => {
       from: jest.fn().mockReturnValue({
         select: jest.fn().mockReturnValue({
           eq: jest.fn().mockReturnValue({
+            is: jest.fn().mockReturnThis(),
             single: jest.fn().mockResolvedValue({
               data: { type: 'CLIENT' },
               error: null,
@@ -175,10 +177,31 @@ describe('/api/orders/[order_number] PATCH API - Edit Order', () => {
   });
 
   describe('🔒 Authorization Tests', () => {
-    it('should return 403 when non-admin user tries to edit order fields', async () => {
+    it('should return the missing-order 404 when a client edits fields of an order they do not own', async () => {
       setupAuthenticatedClient();
 
       const mockOrder = createMockCateringOrder({ orderNumber: 'CAT001' });
+      mockCateringFindFirst.mockResolvedValue(mockOrder);
+
+      const request = createPatchRequest(
+        'http://localhost:3000/api/orders/CAT001',
+        { orderTotal: 200 }
+      );
+
+      const response = await PATCH(request, createMockParams('CAT001'));
+
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ message: 'Order not found' });
+      expect(mockCateringUpdate).not.toHaveBeenCalled();
+    });
+
+    it('should return 403 when the order owner without an edit role edits order fields', async () => {
+      setupAuthenticatedClient();
+
+      const mockOrder = createMockCateringOrder({
+        orderNumber: 'CAT001',
+        userId: mockClientUser.id,
+      });
       mockCateringFindFirst.mockResolvedValue(mockOrder);
 
       const request = createPatchRequest(
@@ -191,6 +214,7 @@ describe('/api/orders/[order_number] PATCH API - Edit Order', () => {
 
       expect(response.status).toBe(403);
       expect(data.message).toBe('Insufficient permissions to edit orders');
+      expect(mockCateringUpdate).not.toHaveBeenCalled();
     });
 
     it('should allow ADMIN role to edit orders', async () => {
@@ -221,6 +245,7 @@ describe('/api/orders/[order_number] PATCH API - Edit Order', () => {
         from: jest.fn().mockReturnValue({
           select: jest.fn().mockReturnValue({
             eq: jest.fn().mockReturnValue({
+              is: jest.fn().mockReturnThis(),
               single: jest.fn().mockResolvedValue({
                 data: { type: 'SUPER_ADMIN' },
                 error: null,
@@ -255,6 +280,7 @@ describe('/api/orders/[order_number] PATCH API - Edit Order', () => {
         from: jest.fn().mockReturnValue({
           select: jest.fn().mockReturnValue({
             eq: jest.fn().mockReturnValue({
+              is: jest.fn().mockReturnThis(),
               single: jest.fn().mockResolvedValue({
                 data: { type: 'HELPDESK' },
                 error: null,
@@ -670,10 +696,9 @@ describe('/api/orders/[order_number] PATCH API - Edit Order', () => {
       );
 
       const response = await PATCH(request, createMockParams('NONEXISTENT'));
-      const data = await response.json();
 
       expect(response.status).toBe(404);
-      expect(data.message).toBe('Order not found');
+      expect(await response.json()).toEqual({ message: 'Order not found' });
     });
   });
 
@@ -689,6 +714,7 @@ describe('/api/orders/[order_number] PATCH API - Edit Order', () => {
         from: jest.fn().mockReturnValue({
           select: jest.fn().mockReturnValue({
             eq: jest.fn().mockReturnValue({
+              is: jest.fn().mockReturnThis(),
               single: jest.fn().mockResolvedValue({
                 data: { type: 'DRIVER' },
                 error: null,
@@ -736,11 +762,11 @@ describe('/api/orders/[order_number] PATCH API - Edit Order', () => {
       expect(response.status).toBe(200);
     });
 
-    it('should return 403 when a driver is not assigned to the order', async () => {
+    it('should return the missing-order 404 when a driver is not assigned to the order', async () => {
       setupAuthenticatedDriver();
 
-      // No dispatches — the caller is not the assigned driver, so the
-      // IDOR guard added in the driver-tracking hardening must reject this.
+      // No dispatches: the caller is not the assigned driver and cannot read
+      // the order.
       const mockOrder = createMockCateringOrder({
         orderNumber: 'CAT001',
         status: 'ASSIGNED',
@@ -754,10 +780,9 @@ describe('/api/orders/[order_number] PATCH API - Edit Order', () => {
       );
 
       const response = await PATCH(request, createMockParams('CAT001'));
-      const data = await response.json();
 
-      expect(response.status).toBe(403);
-      expect(data.message).toBe('You are not assigned to this delivery');
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ message: 'Order not found' });
       expect(mockCateringUpdate).not.toHaveBeenCalled();
     });
   });

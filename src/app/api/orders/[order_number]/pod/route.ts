@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getRequestUser } from '@/utils/supabase/request-user';
+import {
+  getRequestUser,
+  getRequestUserWithoutFallback,
+} from '@/utils/supabase/request-user';
 import { prisma } from '@/utils/prismaDB';
 import { deletePODImage } from '@/utils/supabase/storage';
 import * as Sentry from '@sentry/nextjs';
 import { handleStagePhotoUpload } from './stage-photo-upload';
 import { DELIVERY_PHOTO_CATEGORY, POD_MAX_PHOTOS } from '@/lib/driver/stage-photos';
+import { canReadOrder } from '@/lib/orders/order-read-access';
 
 /**
  * POST - Upload a Proof of Delivery photo for an order (one per request, up
@@ -36,8 +40,9 @@ export async function GET(
     const { order_number: encodedOrderNumber } = await params;
     const orderNumber = decodeURIComponent(encodedOrderNumber);
 
-    // Authenticate user (Bearer token first, cookie session fallback)
-    const user = await getRequestUser(request);
+    // Bearer token when an Authorization header carries one; otherwise the
+    // cookie session. A rejected token is a 401 with no cookie retry.
+    const user = await getRequestUserWithoutFallback(request);
 
     if (!user?.id) {
       return NextResponse.json(
@@ -46,8 +51,27 @@ export async function GET(
       );
     }
 
+    // Same 404 for a missing order, a caller without access and a caller
+    // without an active profile, so order numbers can't be probed.
+    const orderNotFound = () =>
+      NextResponse.json(
+        { success: false, error: 'Order not found' },
+        { status: 404 }
+      );
+
+    // A caller needs an active profile before the order is looked up.
+    const callerProfile = await prisma.profile.findFirst({
+      where: { id: user.id, deletedAt: null },
+      select: { type: true },
+    });
+    if (!callerProfile) {
+      return orderNotFound();
+    }
+
     // Find the order and its POD photos
     let photos: Array<{ id: string; fileUrl: string; uploadedAt: Date }> = [];
+    let orderUserId: string | null = null;
+    let assignedDriverIds: Array<string | null> = [];
 
     // Try catering request first
     const cateringRequest = await prisma.cateringRequest.findFirst({
@@ -61,12 +85,15 @@ export async function GET(
           orderBy: { uploadedAt: 'asc' },
           take: POD_MAX_PHOTOS,
         },
+        dispatches: { select: { driverId: true } },
       },
     });
 
     let orderFound = !!cateringRequest;
     if (cateringRequest) {
       photos = cateringRequest.fileUploads;
+      orderUserId = cateringRequest.userId;
+      assignedDriverIds = cateringRequest.dispatches.map((d) => d.driverId);
     } else {
       // Try on-demand order
       const onDemandOrder = await prisma.onDemand.findFirst({
@@ -80,20 +107,29 @@ export async function GET(
             orderBy: { uploadedAt: 'asc' },
             take: POD_MAX_PHOTOS,
           },
+          dispatches: { select: { driverId: true } },
         },
       });
 
       if (onDemandOrder) {
         orderFound = true;
         photos = onDemandOrder.fileUploads;
+        orderUserId = onDemandOrder.userId;
+        assignedDriverIds = onDemandOrder.dispatches.map((d) => d.driverId);
       }
     }
 
-    if (!orderFound) {
-      return NextResponse.json(
-        { success: false, error: 'Order not found' },
-        { status: 404 }
-      );
+    // Staff, owner or assigned driver only
+    if (
+      !orderFound ||
+      !canReadOrder({
+        callerId: user.id,
+        callerType: callerProfile.type,
+        orderUserId,
+        assignedDriverIds,
+      })
+    ) {
+      return orderNotFound();
     }
 
     const [first] = photos;
@@ -163,8 +199,8 @@ export async function DELETE(
     }
 
     // Get user profile to check role - only ADMIN or SUPER_ADMIN can delete
-    const userProfile = await prisma.profile.findUnique({
-      where: { id: user.id },
+    const userProfile = await prisma.profile.findFirst({
+      where: { id: user.id, deletedAt: null },
       select: { type: true },
     });
 

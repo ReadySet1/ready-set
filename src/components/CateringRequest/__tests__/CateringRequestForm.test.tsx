@@ -90,7 +90,6 @@ jest.mock("@/hooks/use-job-application-upload", () => ({
     deleteFile: jest.fn(),
     uploadFile: jest.fn(),
     isUploading: false,
-    updateEntityId: jest.fn(),
   }),
 }));
 

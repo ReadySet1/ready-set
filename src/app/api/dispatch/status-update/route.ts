@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { DispatchSystemError, trackDispatchError } from '@/utils/domain-error-tracking';
 import { sendDispatchStatusNotification } from '@/services/notifications/delivery-status';
+import { withAuth } from '@/lib/auth-middleware';
+
+const STAFF_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HELPDESK'];
 
 // Status update validation schema
 const statusUpdateSchema = z.object({
@@ -120,6 +123,9 @@ async function updateDispatchStatus(
 
 export async function POST(req: NextRequest) {
   try {
+    const auth = await withAuth(req, { allowedRoles: STAFF_ROLES, requireAuth: true });
+    if (!auth.success) return auth.response!;
+
     // Parse request body
     const body = await req.json();
     

@@ -4,6 +4,7 @@
 // returns current status + recent lifecycle events, enforces ownership,
 // and 404s on unknown/soft-deleted orders.
 
+import { createHash } from 'node:crypto';
 import { GET } from '@/app/api/cater-valley/orders/[id]/route';
 import { prisma } from '@/lib/db/prisma';
 
@@ -45,6 +46,12 @@ function makeRequest(headers: Record<string, string>) {
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 
 const authHeaders = { partner: 'catercow', 'x-api-key': 'cc-test-key' };
+
+const LINK_A = 'https://files.catercow.com/manifests/a.pdf';
+const LINK_B = 'https://files.catercow.com/manifests/b.pdf';
+/** Storage path of a stored copy of `link`, as partner-manifest.ts names it. */
+const copyOf = (link: string, ts = 1765200000000) =>
+  `catering/${ORDER_ID}/manifest-${createHash('sha256').update(link).digest('hex').slice(0, 16)}-${ts}.pdf`;
 
 beforeEach(() => jest.clearAllMocks());
 
@@ -98,6 +105,8 @@ describe('GET /api/cater-valley/orders/{id}', () => {
       deletedAt: null,
       status: 'CONFIRMED',
       arrivalDateTime: new Date('2026-06-15T18:30:00Z'),
+      pickupDateTime: new Date('2026-06-15T17:45:00Z'),
+      fileUploads: [],
       user: { email: 'system@catercow.com' },
       statusHistory: [
         { partnerStatus: 'PICKED_UP', driverStatus: 'PICKED_UP', createdAt: new Date('2026-06-15T17:00:00Z'), location: null, notes: null },
@@ -127,6 +136,8 @@ describe('GET /api/cater-valley/orders/{id}', () => {
       deletedAt: null,
       status: 'CONFIRMED',
       arrivalDateTime: null,
+      pickupDateTime: null,
+      fileUploads: [],
       user: { email: 'system@catercow.com' },
       statusHistory: [
         { partnerStatus: 'CONFIRMED', driverStatus: null, createdAt: new Date('2026-06-14T09:00:00Z'), location: null, notes: null },
@@ -148,6 +159,8 @@ describe('GET /api/cater-valley/orders/{id}', () => {
       deletedAt: null,
       status: 'CONFIRMED',
       arrivalDateTime: null,
+      pickupDateTime: null,
+      fileUploads: [],
       user: { email: 'system@catercow.com' },
       statusHistory: [
         { partnerStatus: 'CONFIRMED', driverStatus: null, createdAt: new Date('2026-06-14T10:00:00Z'), location: null, notes: null },
@@ -158,5 +171,103 @@ describe('GET /api/cater-valley/orders/{id}', () => {
     const body = await (await GET(makeRequest(authHeaders), ctx(ORDER_ID))).json();
     expect(body.order.lifecycleStatus).toBe('ASSIGNED');
     expect(body.order.events.map((e: { status: string }) => e.status)).toEqual(['CONFIRMED', 'ASSIGNED']);
+  });
+
+  it('echoes the pickup time and whether a manifest copy is stored', async () => {
+    (prisma.cateringRequest.findUnique as jest.Mock).mockResolvedValueOnce({
+      id: ORDER_ID,
+      orderNumber: 'CC-12345',
+      deletedAt: null,
+      status: 'ACTIVE',
+      arrivalDateTime: new Date('2026-12-10T19:30:00Z'),
+      pickupDateTime: new Date('2026-12-10T18:15:00Z'),
+      manifestUrl: LINK_B,
+      fileUploads: [{ filePath: copyOf(LINK_B) }],
+      user: { email: 'system@catercow.com' },
+      statusHistory: [],
+    });
+
+    const body = await (await GET(makeRequest(authHeaders), ctx(ORDER_ID))).json();
+    expect(body.order.estimatedPickupTime).toBe('2026-12-10T18:15:00.000Z');
+    expect(body.order.manifestStored).toBe(true);
+
+    const query = (prisma.cateringRequest.findUnique as jest.Mock).mock.calls[0][0];
+    expect(query.include.fileUploads).toEqual({
+      where: { category: 'partner-manifest' },
+      select: { filePath: true },
+    });
+  });
+
+  it('does not count a copy of an older link as the stored manifest', async () => {
+    // A replace to link B whose download failed: only the copy of A exists.
+    (prisma.cateringRequest.findUnique as jest.Mock).mockResolvedValueOnce({
+      id: ORDER_ID,
+      orderNumber: 'CC-12345',
+      deletedAt: null,
+      status: 'ACTIVE',
+      arrivalDateTime: null,
+      pickupDateTime: null,
+      manifestUrl: LINK_B,
+      fileUploads: [{ filePath: copyOf(LINK_A) }],
+      user: { email: 'system@catercow.com' },
+      statusHistory: [],
+    });
+
+    const body = await (await GET(makeRequest(authHeaders), ctx(ORDER_ID))).json();
+    expect(body.order.manifestStored).toBe(false);
+  });
+
+  it('finds the copy of the current link among older copies', async () => {
+    (prisma.cateringRequest.findUnique as jest.Mock).mockResolvedValueOnce({
+      id: ORDER_ID,
+      orderNumber: 'CC-12345',
+      deletedAt: null,
+      status: 'ACTIVE',
+      arrivalDateTime: null,
+      pickupDateTime: null,
+      manifestUrl: LINK_B,
+      fileUploads: [{ filePath: copyOf(LINK_A, 2) }, { filePath: copyOf(LINK_B, 1) }],
+      user: { email: 'system@catercow.com' },
+      statusHistory: [],
+    });
+
+    const body = await (await GET(makeRequest(authHeaders), ctx(ORDER_ID))).json();
+    expect(body.order.manifestStored).toBe(true);
+  });
+
+  it('reports no manifest when the order has no link, even with a leftover copy', async () => {
+    (prisma.cateringRequest.findUnique as jest.Mock).mockResolvedValueOnce({
+      id: ORDER_ID,
+      orderNumber: 'CC-12345',
+      deletedAt: null,
+      status: 'ACTIVE',
+      arrivalDateTime: null,
+      pickupDateTime: null,
+      manifestUrl: null,
+      fileUploads: [{ filePath: copyOf(LINK_A) }],
+      user: { email: 'system@catercow.com' },
+      statusHistory: [],
+    });
+
+    const body = await (await GET(makeRequest(authHeaders), ctx(ORDER_ID))).json();
+    expect(body.order.manifestStored).toBe(false);
+  });
+
+  it('reports no manifest and a null pickup time when neither exists', async () => {
+    (prisma.cateringRequest.findUnique as jest.Mock).mockResolvedValueOnce({
+      id: ORDER_ID,
+      orderNumber: 'CC-12345',
+      deletedAt: null,
+      status: 'ACTIVE',
+      arrivalDateTime: null,
+      pickupDateTime: null,
+      fileUploads: [],
+      user: { email: 'system@catercow.com' },
+      statusHistory: [],
+    });
+
+    const body = await (await GET(makeRequest(authHeaders), ctx(ORDER_ID))).json();
+    expect(body.order.estimatedPickupTime).toBeNull();
+    expect(body.order.manifestStored).toBe(false);
   });
 });

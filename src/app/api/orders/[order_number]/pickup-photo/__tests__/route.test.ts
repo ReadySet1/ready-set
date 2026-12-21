@@ -131,13 +131,67 @@ describe('pickup-photo POST', () => {
     expect(mockedUpload).not.toHaveBeenCalled();
   });
 
-  it('rejects a driver who is not assigned to the order', async () => {
-    setupMocks({ assigned: false });
+  it('looks up only an active profile', async () => {
+    await post();
+
+    expect(mockedPrisma.profile.findUnique).toHaveBeenCalledWith({
+      where: { id: 'user-1', deletedAt: null },
+      select: { id: true, type: true },
+    });
+  });
+
+  it('answers 404 to a soft-deleted profile without looking up the order or storing anything', async () => {
+    const deletedDriver = { id: 'user-1', type: 'DRIVER', deletedAt: new Date('2026-11-01T00:00:00Z') };
+    (mockedPrisma.profile.findUnique as jest.Mock).mockImplementation(
+      async ({ where }: { where?: { deletedAt?: unknown } }) =>
+        where && 'deletedAt' in where && where.deletedAt === null ? null : deletedDriver,
+    );
 
     const res = await post();
 
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ success: false, error: 'User profile not found' });
+    expect(mockedPrisma.cateringRequest.findFirst).not.toHaveBeenCalled();
+    expect(mockedPrisma.onDemand.findFirst).not.toHaveBeenCalled();
     expect(mockedUpload).not.toHaveBeenCalled();
+    expect(mockedPrisma.fileUpload.create).not.toHaveBeenCalled();
+  });
+
+  it('answers a driver without a dispatch exactly like a missing order', async () => {
+    (mockedPrisma.cateringRequest.findFirst as jest.Mock).mockResolvedValue(null);
+    const missingOrder = await post();
+    expect(missingOrder.status).toBe(404);
+
+    jest.clearAllMocks();
+    setupMocks({ assigned: false });
+    const noDispatch = await post();
+
+    expect(noDispatch.status).toBe(missingOrder.status);
+    expect(await noDispatch.json()).toEqual(await missingOrder.json());
+    expect(mockedUpload).not.toHaveBeenCalled();
+    expect(mockedPrisma.fileUpload.create).not.toHaveBeenCalled();
+  });
+
+  it('lets a driver with a dispatch on the order upload', async () => {
+    const res = await post();
+
+    expect(res.status).toBe(200);
+    expect(mockedPrisma.dispatch.findFirst).toHaveBeenCalledWith({
+      where: { driverId: 'user-1', cateringRequestId: 'order-123' },
+    });
+    expect(mockedUpload).toHaveBeenCalled();
+    expect(mockedPrisma.fileUpload.create).toHaveBeenCalled();
+  });
+
+  it('lets an admin upload without a dispatch on the order', async () => {
+    setupMocks({ role: 'ADMIN', assigned: false });
+
+    const res = await post();
+
+    expect(res.status).toBe(200);
+    expect(mockedPrisma.dispatch.findFirst).not.toHaveBeenCalled();
+    expect(mockedUpload).toHaveBeenCalled();
+    expect(mockedPrisma.fileUpload.create).toHaveBeenCalled();
   });
 
   it('rejects roles other than DRIVER / ADMIN / SUPER_ADMIN', async () => {
