@@ -1,7 +1,7 @@
 // src/app/api/orders/catering-orders/route.ts
 
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@/utils/supabase/server";
+import { withAuth } from "@/lib/auth-middleware";
 import { prisma, withDatabaseRetry } from "@/utils/prismaDB";
 import { Prisma } from "@prisma/client";
 import { 
@@ -16,6 +16,7 @@ import { buildCateringStatusTabWhere } from "@/lib/services/catering-order-filte
 // PrismaClientKnownRequestError is now at Prisma.PrismaClientKnownRequestError in Prisma 7
 
 const ITEMS_PER_PAGE = 10;
+const STAFF_ROLES = ["ADMIN", "SUPER_ADMIN", "HELPDESK"];
 
 // Define types using Profile based on schema
 interface EnrichedDispatch extends Dispatch {
@@ -34,25 +35,8 @@ interface CateringOrderWithDetails extends CateringRequest {
 
 export async function GET(req: NextRequest) {
   try {
-    // Get the authorization header
-    const authHeader = req.headers.get('authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-    }
-
-    // Extract the token from header
-    const token = authHeader.split(' ')[1];
-    
-    // Initialize Supabase client
-    const supabase = await createClient();
-    
-    // Verify the token by passing it to getUser
-    const { data: { user }, error: authError } = await supabase.auth.getUser(token);
-
-    if (authError || !user) {
-      console.error('Auth error:', authError);
-      return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await withAuth(req, { allowedRoles: STAFF_ROLES, requireAuth: true });
+    if (!auth.success) return auth.response!;
 
     const url = new URL(req.url);
     const limit = parseInt(url.searchParams.get('limit') || `${ITEMS_PER_PAGE}`, 10);

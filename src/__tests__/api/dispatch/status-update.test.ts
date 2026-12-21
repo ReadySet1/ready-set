@@ -14,13 +14,26 @@ jest.mock('@/utils/domain-error-tracking', () => ({
   trackDispatchError: jest.fn(),
 }));
 
+// withAuth reads the caller from Supabase and resolves the role through getUserRole.
+jest.mock('@/utils/supabase/server', () => ({ createClient: jest.fn() }));
+jest.mock('@/lib/auth', () => ({ getUserRole: jest.fn() }));
+
 import { POST } from '@/app/api/dispatch/status-update/route';
 import { createPostRequest } from '@/__tests__/helpers/api-test-helpers';
 import { trackDispatchError } from '@/utils/domain-error-tracking';
+import { createClient } from '@/utils/supabase/server';
+import { getUserRole } from '@/lib/auth';
+
+const mockCreateClient = createClient as jest.Mock;
+const mockGetUserRole = getUserRole as jest.Mock;
+const mockGetUser = jest.fn();
 
 describe('/api/dispatch/status-update POST API', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockGetUser.mockResolvedValue({ data: { user: { id: 'staff-user-id' } }, error: null });
+    mockCreateClient.mockResolvedValue({ auth: { getUser: mockGetUser } });
+    mockGetUserRole.mockResolvedValue('ADMIN');
     // Reset random number generator for consistent testing
     jest.spyOn(Math, 'random').mockReturnValue(0.5);
   });
@@ -288,6 +301,39 @@ describe('/api/dispatch/status-update POST API', () => {
 
       expect(response.status).toBe(400);
       expect(data.error).toBe('Status update validation failed');
+    });
+  });
+
+  describe('🔒 Staff role check', () => {
+    const post = () =>
+      POST(createPostRequest('http://localhost:3000/api/dispatch/status-update', validStatusUpdate));
+
+    it('should return 401 when there is no user', async () => {
+      mockGetUser.mockResolvedValue({ data: { user: null }, error: null });
+
+      const response = await post();
+
+      expect(response.status).toBe(401);
+    });
+
+    it.each(['CLIENT', 'DRIVER', 'VENDOR'])('should return 403 for a %s caller', async (role) => {
+      mockGetUserRole.mockResolvedValue(role);
+
+      const response = await post();
+      const data = await response.json();
+
+      expect(response.status).toBe(403);
+      expect(data.success).toBeUndefined();
+    });
+
+    it.each(['HELPDESK', 'ADMIN', 'SUPER_ADMIN'])('should allow a %s caller', async (role) => {
+      mockGetUserRole.mockResolvedValue(role);
+
+      const response = await post();
+      const data = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(data.success).toBe(true);
     });
   });
 

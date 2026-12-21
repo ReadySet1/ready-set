@@ -15,12 +15,16 @@
 import { NextRequest } from "next/server";
 import { POST } from "../route";
 import { trackDispatchError } from "@/utils/domain-error-tracking";
+import { createClient } from "@/utils/supabase/server";
+import { getUserRole } from "@/lib/auth";
 import {
   createPostRequest,
   expectSuccessResponse,
   expectValidationError,
   expectErrorResponse,
   expectServerError,
+  expectUnauthorized,
+  expectForbidden,
 } from "@/__tests__/helpers/api-test-helpers";
 
 // Mock dependencies
@@ -39,6 +43,14 @@ jest.mock("@/utils/domain-error-tracking", () => ({
 }));
 
 const mockTrackDispatchError = trackDispatchError as jest.MockedFunction<typeof trackDispatchError>;
+
+// withAuth reads the caller from Supabase and resolves the role through getUserRole.
+jest.mock("@/utils/supabase/server", () => ({ createClient: jest.fn() }));
+jest.mock("@/lib/auth", () => ({ getUserRole: jest.fn() }));
+
+const mockCreateClient = createClient as jest.Mock;
+const mockGetUserRole = getUserRole as jest.Mock;
+const mockGetUser = jest.fn();
 
 // Mock the helper functions used in the route
 jest.mock("../route", () => {
@@ -66,9 +78,46 @@ describe("/api/dispatch/status-update", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockGetUser.mockResolvedValue({ data: { user: { id: "staff-user-id" } }, error: null });
+    mockCreateClient.mockResolvedValue({ auth: { getUser: mockGetUser } });
+    mockGetUserRole.mockResolvedValue("ADMIN");
   });
 
   describe("POST /api/dispatch/status-update", () => {
+    describe("Staff role check", () => {
+      const post = () =>
+        POST(
+          createPostRequest("http://localhost:3000/api/dispatch/status-update", {
+            ...validStatusUpdate,
+            status: "NOT_A_STATUS",
+          })
+        );
+
+      it("should return 401 when there is no user", async () => {
+        mockGetUser.mockResolvedValue({ data: { user: null }, error: null });
+
+        await expectUnauthorized(await post());
+        expect(mockTrackDispatchError).not.toHaveBeenCalled();
+      });
+
+      it.each(["CLIENT", "DRIVER", "VENDOR"])("should return 403 for a %s caller", async (role) => {
+        mockGetUserRole.mockResolvedValue(role);
+
+        await expectForbidden(await post());
+        expect(mockTrackDispatchError).not.toHaveBeenCalled();
+      });
+
+      it.each(["HELPDESK", "ADMIN", "SUPER_ADMIN"])(
+        "should let a %s caller reach validation",
+        async (role) => {
+          mockGetUserRole.mockResolvedValue(role);
+
+          await expectValidationError(await post());
+          expect(mockTrackDispatchError).toHaveBeenCalled();
+        }
+      );
+    });
+
     describe("Validation", () => {
       it("should require dispatchId field", async () => {
         const { dispatchId, ...dataWithoutDispatchId } = validStatusUpdate;
