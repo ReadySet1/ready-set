@@ -1,19 +1,16 @@
 // src/app/api/users/files/route.ts
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/utils/supabase/server';
+import { withAuth } from '@/lib/auth-middleware';
 import { prisma } from '@/utils/prismaDB';
 import { FileUpload } from '@/types/user';
 
+const STAFF_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HELPDESK'];
+
 export async function GET(request: NextRequest) {
   try {
-    // Get the Supabase client for auth
-    const supabase = await createClient();
-    const { data: { session } } = await supabase.auth.getSession();
-    
-    if (!session) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await withAuth(request, { allowedRoles: STAFF_ROLES, requireAuth: true });
+    if (!auth.success) return auth.response!;
     
     // Get the user ID from the query parameters
     const url = new URL(request.url);

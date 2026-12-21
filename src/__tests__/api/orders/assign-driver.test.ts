@@ -2,6 +2,7 @@
 
 import { POST } from '@/app/api/orders/assignDriver/route';
 import { createClient } from '@/utils/supabase/server';
+import { getUserRole } from '@/lib/auth';
 import { prisma } from '@/utils/prismaDB';
 import { createPostRequest } from '@/__tests__/helpers/api-test-helpers';
 import * as softDeleteHandlers from '@/lib/soft-delete-handlers';
@@ -36,6 +37,10 @@ jest.mock('@/utils/prismaDB', () => {
 });
 jest.mock('@/lib/soft-delete-handlers');
 
+// withAuth resolves the caller's role through getUserRole.
+jest.mock('@/lib/auth', () => ({ getUserRole: jest.fn() }));
+const mockGetUserRole = getUserRole as jest.Mock;
+
 describe('/api/orders/assignDriver POST API', () => {
   const mockSupabaseClient = {
     auth: {
@@ -46,6 +51,7 @@ describe('/api/orders/assignDriver POST API', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     (createClient as jest.Mock).mockResolvedValue(mockSupabaseClient);
+    mockGetUserRole.mockResolvedValue('ADMIN');
 
     // Default: driver validation passes
     (softDeleteHandlers.validateUserNotSoftDeleted as jest.Mock).mockResolvedValue({
@@ -71,31 +77,46 @@ describe('/api/orders/assignDriver POST API', () => {
       const data = await response.json();
 
       expect(response.status).toBe(401);
-      expect(data.error).toBe('Unauthorized');
+      expect(data.error).toBe('Authentication required');
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     });
+  });
 
-    it('should return 401 when user ID is missing', async () => {
+  describe('🔒 Staff role check', () => {
+    const body = { orderId: 'order-123', driverId: 'driver-456', orderType: 'catering' };
+
+    beforeEach(() => {
       mockSupabaseClient.auth.getUser.mockResolvedValue({
-        data: {
-          user: {
-            email: 'test@example.com',
-            // id is missing
-          },
-        },
+        data: { user: { id: 'user-123', email: 'test@example.com' } },
         error: null,
       });
+    });
 
-      const request = createPostRequest('http://localhost:3000/api/orders/assignDriver', {
-        orderId: 'order-123',
-        driverId: 'driver-456',
-        orderType: 'catering',
-      });
+    it.each(['CLIENT', 'DRIVER', 'VENDOR'])('should return 403 for a %s caller', async (role) => {
+      mockGetUserRole.mockResolvedValue(role);
 
-      const response = await POST(request);
-      const data = await response.json();
+      const response = await POST(createPostRequest('http://localhost:3000/api/orders/assignDriver', body));
 
-      expect(response.status).toBe(401);
-      expect(data.error).toBe('Unauthorized');
+      expect(response.status).toBe(403);
+      expect(softDeleteHandlers.validateUserNotSoftDeleted).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('should return 403 when the caller has no role', async () => {
+      mockGetUserRole.mockResolvedValue(null);
+
+      const response = await POST(createPostRequest('http://localhost:3000/api/orders/assignDriver', body));
+
+      expect(response.status).toBe(403);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it.each(['HELPDESK', 'ADMIN', 'SUPER_ADMIN'])('should let a %s caller reach the assignment', async (role) => {
+      mockGetUserRole.mockResolvedValue(role);
+
+      await POST(createPostRequest('http://localhost:3000/api/orders/assignDriver', body));
+
+      expect(softDeleteHandlers.validateUserNotSoftDeleted).toHaveBeenCalledWith('driver-456');
     });
   });
 

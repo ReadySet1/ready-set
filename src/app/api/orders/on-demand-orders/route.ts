@@ -1,21 +1,18 @@
 // src/app/api/orders/on-demand-orders/route.ts
 
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@/utils/supabase/server";
+import { withAuth } from "@/lib/auth-middleware";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { OnDemandStatus, OnDemandWhereInput, OnDemandOrderByWithRelationInput, SortOrder } from "@/types/prisma";
 
 import { prisma } from "@/utils/prismaDB";
 const ITEMS_PER_PAGE = 10;
+const STAFF_ROLES = ["ADMIN", "SUPER_ADMIN", "HELPDESK"];
 
 export async function GET(req: NextRequest) {
   try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-
-    if (!user || !user.id) {
-      return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await withAuth(req, { allowedRoles: STAFF_ROLES, requireAuth: true });
+    if (!auth.success) return auth.response!;
 
     const url = new URL(req.url);
     const limit = parseInt(url.searchParams.get('limit') || `${ITEMS_PER_PAGE}`, 10);

@@ -16,6 +16,7 @@
 import { NextRequest } from "next/server";
 import { POST } from "../route";
 import { createClient } from "@/utils/supabase/server";
+import { getUserRole } from "@/lib/auth";
 import { prisma } from "@/utils/prismaDB";
 import { validateUserNotSoftDeleted } from "@/lib/soft-delete-handlers";
 import { recordAndDispatchLifecycleEvent } from "@/lib/services/partnerWebhookService";
@@ -34,6 +35,9 @@ import {
 jest.mock("@/utils/supabase/server", () => ({
   createClient: jest.fn(),
 }));
+
+// withAuth resolves the caller's role through getUserRole.
+jest.mock("@/lib/auth", () => ({ getUserRole: jest.fn() }));
 
 jest.mock("@/utils/prismaDB", () => ({
   prisma: {
@@ -58,6 +62,7 @@ jest.mock("@/lib/realtime/server-broadcast", () => ({
 
 const mockCreateClient = createClient as jest.MockedFunction<typeof createClient>;
 const mockPrisma = prisma as any;
+const mockGetUserRole = getUserRole as jest.MockedFunction<typeof getUserRole>;
 const mockValidateUserNotSoftDeleted = validateUserNotSoftDeleted as jest.MockedFunction<
   typeof validateUserNotSoftDeleted
 >;
@@ -114,6 +119,7 @@ describe("/api/orders/assignDriver", () => {
         }),
       },
     } as any);
+    mockGetUserRole.mockResolvedValue("ADMIN");
 
     // Default: driver is valid (not soft-deleted)
     mockValidateUserNotSoftDeleted.mockResolvedValue({
@@ -163,6 +169,65 @@ describe("/api/orders/assignDriver", () => {
         const response = await POST(request);
         await expectUnauthorized(response);
       });
+    });
+
+    describe("Staff role check", () => {
+      const assignBody = () => ({
+        orderId: mockCateringOrder.id,
+        driverId: mockDriver.id,
+        orderType: "catering",
+      });
+
+      it.each(["CLIENT", "DRIVER", "VENDOR"])("should return 403 for a %s caller", async (role) => {
+        mockGetUserRole.mockResolvedValue(role);
+
+        const response = await POST(
+          createPostRequest("http://localhost:3000/api/orders/assignDriver", assignBody())
+        );
+
+        await expectForbidden(response);
+        expect(mockValidateUserNotSoftDeleted).not.toHaveBeenCalled();
+        expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+      });
+
+      it("should return 403 when the caller has no role", async () => {
+        mockGetUserRole.mockResolvedValue(null);
+
+        const response = await POST(
+          createPostRequest("http://localhost:3000/api/orders/assignDriver", assignBody())
+        );
+
+        await expectForbidden(response);
+        expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+      });
+
+      it.each(["HELPDESK", "ADMIN", "SUPER_ADMIN"])(
+        "should let a %s caller assign a driver",
+        async (role) => {
+          mockGetUserRole.mockResolvedValue(role);
+          mockPrisma.$transaction.mockImplementation(async (callback: any) =>
+            callback({
+              cateringRequest: {
+                findUnique: jest.fn().mockResolvedValue(mockCateringOrder),
+                update: jest.fn().mockResolvedValue({ ...mockCateringOrder, status: "ASSIGNED" }),
+                findUniqueOrThrow: jest
+                  .fn()
+                  .mockResolvedValue({ ...mockCateringOrder, status: "ASSIGNED" }),
+              },
+              dispatch: {
+                findFirst: jest.fn().mockResolvedValue(null),
+                create: jest.fn().mockResolvedValue(mockDispatch),
+              },
+            })
+          );
+
+          const response = await POST(
+            createPostRequest("http://localhost:3000/api/orders/assignDriver", assignBody())
+          );
+
+          await expectSuccessResponse(response, 200);
+        }
+      );
     });
 
     describe("Input validation", () => {
@@ -587,6 +652,7 @@ describe("/api/orders/assignDriver", () => {
             orderNumber: mockCateringOrder.orderNumber,
             partnerStatus: "ASSIGNED",
             driverStatus: "ASSIGNED",
+            changedBy: mockUser.id,
             driver: { name: mockDriver.name, phone: mockDriver.contactNumber },
           })
         );

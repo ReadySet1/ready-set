@@ -3,12 +3,14 @@
 import { GET } from '@/app/api/orders/on-demand-orders/route';
 import { prisma } from '@/utils/prismaDB';
 import { createClient } from '@/utils/supabase/server';
+import { getUserRole } from '@/lib/auth';
 import { OnDemandStatus } from '@/types/prisma';
 import {
   createGetRequest,
   expectSuccessResponse,
   expectUnauthorized,
   expectErrorResponse,
+  expectForbidden,
 } from '@/__tests__/helpers/api-test-helpers';
 
 // Mock dependencies
@@ -25,6 +27,10 @@ jest.mock('@/utils/supabase/server', () => ({
   createClient: jest.fn(),
 }));
 
+// withAuth resolves the caller's role through getUserRole.
+jest.mock('@/lib/auth', () => ({ getUserRole: jest.fn() }));
+const mockGetUserRole = getUserRole as jest.Mock;
+
 describe('GET /api/orders/on-demand-orders - List On-Demand Orders', () => {
   const mockSupabaseClient = {
     auth: {
@@ -35,6 +41,7 @@ describe('GET /api/orders/on-demand-orders - List On-Demand Orders', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     (createClient as jest.Mock).mockResolvedValue(mockSupabaseClient);
+    mockGetUserRole.mockResolvedValue('ADMIN');
   });
 
   describe('✅ Successful Fetch', () => {
@@ -317,15 +324,58 @@ describe('GET /api/orders/on-demand-orders - List On-Demand Orders', () => {
       expect(prisma.onDemand.findMany).not.toHaveBeenCalled();
     });
 
-    it('should return 401 when user id is missing', async () => {
+    it('should accept a staff bearer token', async () => {
       mockSupabaseClient.auth.getUser.mockResolvedValue({
-        data: { user: { id: null } },
+        data: { user: { id: 'staff-1' } },
+      });
+      (prisma.onDemand.findMany as jest.Mock).mockResolvedValue([]);
+      (prisma.onDemand.count as jest.Mock).mockResolvedValue(0);
+
+      const request = createGetRequest('http://localhost:3000/api/orders/on-demand-orders', {
+        authorization: 'Bearer valid-token',
       });
 
+      const response = await GET(request);
+      await expectSuccessResponse(response, 200);
+      expect(mockSupabaseClient.auth.getUser).toHaveBeenCalledWith('valid-token');
+      expect(mockGetUserRole).toHaveBeenCalledWith('staff-1');
+    });
+  });
+
+  describe('🔒 Staff role check', () => {
+    beforeEach(() => {
+      mockSupabaseClient.auth.getUser.mockResolvedValue({
+        data: { user: { id: 'user-123' } },
+      });
+      (prisma.onDemand.findMany as jest.Mock).mockResolvedValue([]);
+      (prisma.onDemand.count as jest.Mock).mockResolvedValue(0);
+    });
+
+    it.each(['CLIENT', 'DRIVER', 'VENDOR'])('should return 403 for a %s caller', async (role) => {
+      mockGetUserRole.mockResolvedValue(role);
       const request = createGetRequest('http://localhost:3000/api/orders/on-demand-orders');
 
       const response = await GET(request);
-      await expectUnauthorized(response);
+      await expectForbidden(response);
+      expect(prisma.onDemand.findMany).not.toHaveBeenCalled();
+    });
+
+    it('should return 403 when the caller has no role', async () => {
+      mockGetUserRole.mockResolvedValue(null);
+      const request = createGetRequest('http://localhost:3000/api/orders/on-demand-orders');
+
+      const response = await GET(request);
+      await expectForbidden(response);
+      expect(prisma.onDemand.findMany).not.toHaveBeenCalled();
+    });
+
+    it.each(['HELPDESK', 'ADMIN', 'SUPER_ADMIN'])('should allow a %s caller', async (role) => {
+      mockGetUserRole.mockResolvedValue(role);
+      const request = createGetRequest('http://localhost:3000/api/orders/on-demand-orders');
+
+      const response = await GET(request);
+      await expectSuccessResponse(response, 200);
+      expect(prisma.onDemand.findMany).toHaveBeenCalled();
     });
   });
 
