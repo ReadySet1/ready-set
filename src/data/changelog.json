@@ -3,6 +3,26 @@
   "subtitle": "Product updates, in plain language",
   "entries": [
     {
+      "version": "2.16.0",
+      "date": "2026-12-21",
+      "title": "Release 2.16.0",
+      "summary": "",
+      "changes": [
+        {
+          "text": "Partner orders can now carry an agreed pickup time, pickup instructions, a suite or unit, the driver check-in code, the item list and the order manifest, so drivers can check every item at pickup.",
+          "type": "new"
+        },
+        {
+          "text": "Fixed an error page that could appear after leaving the app open past your session timeout.",
+          "type": "fixed"
+        }
+      ],
+      "link": {
+        "label": "Technical details",
+        "url": "https://github.com/ReadySet1/ready-set/releases/tag/v2.16.0"
+      }
+    },
+    {
       "version": "2.15.0",
       "date": "2026-12-01",
       "title": "A clearer driver application",
