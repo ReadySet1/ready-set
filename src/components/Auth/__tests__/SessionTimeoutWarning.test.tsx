@@ -27,6 +27,40 @@ jest.mock("@/contexts/UserContext", () => ({
   },
 }));
 
+// The component confirms an expiry with Supabase before signing out. Each test
+// decides what Supabase answers; the default is "there is no session".
+const getSessionMock = jest.fn();
+
+jest.mock("@/utils/supabase/client", () => ({
+  createClient: () => ({ auth: { getSession: getSessionMock } }),
+}));
+
+const NO_SESSION = { data: { session: null }, error: null };
+
+function sessionExpiringAt(expiresAtMs: number) {
+  return {
+    data: {
+      session: {
+        access_token: "access-token",
+        refresh_token: "refresh-token",
+        expires_at: Math.floor(expiresAtMs / 1000),
+        user: { id: "user-1" },
+      },
+    },
+    error: null,
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 const LOOP_SAFETY_LIMIT = 200;
 const logoutSpy = jest.fn();
 const refreshTokenSpy = jest.fn();
@@ -84,6 +118,8 @@ describe("SessionTimeoutWarning", () => {
     jest.setSystemTime(NOW);
     logoutSpy.mockClear();
     refreshTokenSpy.mockClear();
+    getSessionMock.mockReset();
+    getSessionMock.mockResolvedValue(NO_SESSION);
     consoleErrorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
   });
 
@@ -173,5 +209,166 @@ describe("SessionTimeoutWarning", () => {
       screen.queryByText("Session Timeout Warning"),
     ).not.toBeInTheDocument();
     expect(logoutSpy).not.toHaveBeenCalled();
+  });
+
+  describe("expiry confirmed with Supabase before signing out", () => {
+    const renderExpired = async () => {
+      let view!: ReturnType<typeof render>;
+      await act(async () => {
+        view = render(
+          <FakeUserProvider sessionExpiresAt={NOW - 60_000}>
+            <SessionTimeoutWarning warningTime={2} />
+          </FakeUserProvider>,
+        );
+      });
+      return view;
+    };
+
+    const tick = async (ms: number) => {
+      await act(async () => {
+        jest.advanceTimersByTime(ms);
+      });
+    };
+
+    it("keeps the user signed in when Supabase still has a valid session", async () => {
+      // Tab woke up with a stale expiry; the refresh already produced a
+      // session that is good for another hour.
+      getSessionMock.mockResolvedValue(sessionExpiringAt(NOW + 60 * 60_000));
+
+      await renderExpired();
+      await tick(10_000);
+
+      expect(logoutSpy).not.toHaveBeenCalled();
+    });
+
+    it("signs out exactly once when Supabase reports no session", async () => {
+      getSessionMock.mockResolvedValue(NO_SESSION);
+
+      await renderExpired();
+      expect(logoutSpy).toHaveBeenCalledTimes(1);
+
+      await tick(10_000);
+      expect(logoutSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("signs out when the session Supabase returns is itself expired", async () => {
+      getSessionMock.mockResolvedValue(sessionExpiringAt(NOW - 30_000));
+
+      await renderExpired();
+      await tick(5_000);
+
+      expect(logoutSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("signs out when Supabase answers with an auth error", async () => {
+      const authError = Object.assign(new Error("Invalid Refresh Token"), {
+        __isAuthError: true,
+        name: "AuthApiError",
+        status: 400,
+      });
+      getSessionMock.mockResolvedValue({
+        data: { session: null },
+        error: authError,
+      });
+
+      await renderExpired();
+      await tick(5_000);
+
+      expect(logoutSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not sign out when the session lookup fails on the network", async () => {
+      getSessionMock.mockRejectedValue(new TypeError("Failed to fetch"));
+
+      await renderExpired();
+      expect(logoutSpy).not.toHaveBeenCalled();
+
+      await tick(1_000);
+      expect(logoutSpy).not.toHaveBeenCalled();
+    });
+
+    it("does not sign out when Supabase reports a retryable network error", async () => {
+      // What getSession() resolves with when its own refresh cannot reach the
+      // server (offline on wake): no session, but nothing was invalidated.
+      const offline = Object.assign(new Error("Failed to fetch"), {
+        __isAuthError: true,
+        name: "AuthRetryableFetchError",
+        status: 0,
+      });
+      getSessionMock.mockResolvedValue({
+        data: { session: null },
+        error: offline,
+      });
+
+      await renderExpired();
+      await tick(10_000);
+
+      expect(logoutSpy).not.toHaveBeenCalled();
+    });
+
+    it("recovers after a network failure: signs out once Supabase reports no session", async () => {
+      getSessionMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      getSessionMock.mockResolvedValue(NO_SESSION);
+
+      await renderExpired();
+      expect(logoutSpy).not.toHaveBeenCalled();
+
+      await tick(30_000);
+      expect(logoutSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks Supabase once while a lookup is still pending", async () => {
+      const pending = deferred<typeof NO_SESSION>();
+      getSessionMock.mockReturnValue(pending.promise);
+
+      await renderExpired();
+      await tick(5_000);
+
+      expect(getSessionMock).toHaveBeenCalledTimes(1);
+      expect(logoutSpy).not.toHaveBeenCalled();
+
+      await act(async () => {
+        pending.resolve(NO_SESSION);
+      });
+      expect(logoutSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not sign out when it unmounts while the lookup is pending", async () => {
+      const pending = deferred<typeof NO_SESSION>();
+      getSessionMock.mockReturnValue(pending.promise);
+
+      const view = await renderExpired();
+      view.unmount();
+
+      await act(async () => {
+        pending.resolve(NO_SESSION);
+      });
+      await tick(5_000);
+
+      expect(logoutSpy).not.toHaveBeenCalled();
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+    });
+
+    it("confirms with Supabase when the countdown runs out with the dialog open", async () => {
+      getSessionMock.mockResolvedValue(sessionExpiringAt(NOW + 60 * 60_000));
+
+      await act(async () => {
+        render(
+          <FakeUserProvider sessionExpiresAt={NOW + 3_000}>
+            <SessionTimeoutWarning warningTime={2} />
+          </FakeUserProvider>,
+        );
+      });
+      expect(screen.getByText("Session Timeout Warning")).toBeInTheDocument();
+
+      for (let i = 0; i < 8; i++) {
+        await tick(1_000);
+      }
+
+      expect(logoutSpy).not.toHaveBeenCalled();
+      expect(
+        screen.queryByText("Session Timeout Warning"),
+      ).not.toBeInTheDocument();
+    });
   });
 });
