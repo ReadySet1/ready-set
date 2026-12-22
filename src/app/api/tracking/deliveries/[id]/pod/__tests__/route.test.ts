@@ -91,7 +91,7 @@ describe('/api/tracking/deliveries/[id]/pod', () => {
       const res = await POST(postRequest(), params);
 
       expect(res.status).toBe(404);
-      expect(queryRaw.mock.calls[0][0]).toMatch(/WHERE d\.id = \$1\s+AND d\.deleted_at IS NULL/);
+      expect(queryRaw.mock.calls[0][0]).toMatch(/WHERE d\.id = \$1::uuid\s+AND d\.deleted_at IS NULL/);
       expect(uploadPODImage).not.toHaveBeenCalled();
       expect(deliveryUpdate()).toBeUndefined();
     });
@@ -188,7 +188,7 @@ describe('/api/tracking/deliveries/[id]/pod', () => {
       const res = await GET(new NextRequest(url), params);
 
       expect(res.status).toBe(404);
-      expect(queryRaw.mock.calls[0][0]).toMatch(/WHERE d\.id = \$1\s+AND d\.deleted_at IS NULL/);
+      expect(queryRaw.mock.calls[0][0]).toMatch(/WHERE d\.id = \$1::uuid\s+AND d\.deleted_at IS NULL/);
     });
 
     it('is limited to drivers and staff', async () => {
@@ -258,7 +258,7 @@ describe('/api/tracking/deliveries/[id]/pod', () => {
       const res = await DELETE(new NextRequest(url, { method: 'DELETE' }), params);
 
       expect(res.status).toBe(404);
-      expect(queryRaw.mock.calls[0][0]).toMatch(/WHERE id = \$1\s+AND deleted_at IS NULL/);
+      expect(queryRaw.mock.calls[0][0]).toMatch(/WHERE id = \$1::uuid\s+AND deleted_at IS NULL/);
       expect(deletePODImage).not.toHaveBeenCalled();
       expect(deliveryUpdate()).toBeUndefined();
     });

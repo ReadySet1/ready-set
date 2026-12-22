@@ -350,7 +350,7 @@ export async function POST(request: NextRequest) {
     const driverResult = await prisma.$queryRawUnsafe<{ id: string; is_active: boolean }[]>(`
       SELECT id, is_active 
       FROM drivers 
-      WHERE id = $1
+      WHERE id = $1::uuid
       AND deleted_at IS NULL
     `, driverId);
 

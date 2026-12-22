@@ -88,11 +88,11 @@ export async function GET(request: NextRequest) {
           pagination: { limit, offset, total: 0 }
         });
       }
-      query += ` AND ds.driver_id = $${paramCounter}`;
+      query += ` AND ds.driver_id = $${paramCounter}::uuid`;
       params.push(ownDriver.id);
       paramCounter++;
     } else if (driverId) {
-      query += ` AND ds.driver_id = $${paramCounter}`;
+      query += ` AND ds.driver_id = $${paramCounter}::uuid`;
       params.push(driverId);
       paramCounter++;
     }

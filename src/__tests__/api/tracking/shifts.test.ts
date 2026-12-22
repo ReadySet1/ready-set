@@ -121,7 +121,7 @@ describe('/api/tracking/shifts API', () => {
         await GET(request);
 
         expect(prisma.$queryRawUnsafe).toHaveBeenCalledWith(
-          expect.stringContaining('ds.driver_id = $'),
+          expect.stringMatching(/ds\.driver_id = \$1::uuid/),
           'driver-123',
           50,
           0
@@ -227,7 +227,7 @@ describe('/api/tracking/shifts API', () => {
         expect(data.data[0].driverInfo).toBeUndefined(); // Drivers shouldn't see driverInfo
         // Scoped to the resolved driver id, not a user_id subquery
         expect(prisma.$queryRawUnsafe).toHaveBeenCalledWith(
-          expect.stringContaining('ds.driver_id = $'),
+          expect.stringMatching(/ds\.driver_id = \$1::uuid/),
           'driver-1',
           50,
           0

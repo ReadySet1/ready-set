@@ -45,7 +45,7 @@ export async function POST(
     const verifyQuery = `
       SELECT d.id, d.driver_id
       FROM deliveries d
-      WHERE d.id = $1
+      WHERE d.id = $1::uuid
         AND d.deleted_at IS NULL
     `;
 
@@ -198,7 +198,7 @@ export async function GET(
         d.delivery_photo_url,
         d.driver_id
       FROM deliveries d
-      WHERE d.id = $1
+      WHERE d.id = $1::uuid
         AND d.deleted_at IS NULL
     `;
 
@@ -272,7 +272,7 @@ export async function DELETE(
     const query = `
       SELECT delivery_photo_url
       FROM deliveries
-      WHERE id = $1
+      WHERE id = $1::uuid
         AND deleted_at IS NULL
     `;
 

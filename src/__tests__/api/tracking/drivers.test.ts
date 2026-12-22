@@ -14,7 +14,7 @@ jest.mock('@/lib/db/raw', () => ({
 // Route gained withAuth in the security-hardening pass — mock it (default ADMIN).
 jest.mock('@/lib/auth-middleware', () => ({ withAuth: jest.fn() }));
 
-import { GET, POST, PUT } from '@/app/api/tracking/drivers/route';
+import { GET, POST, PUT, DELETE } from '@/app/api/tracking/drivers/route';
 import { withAuth } from '@/lib/auth-middleware';
 import { rawQuery } from '@/lib/db/raw';
 
@@ -508,6 +508,68 @@ describe('/api/tracking/drivers', () => {
       expect(response.status).toBe(400);
       expect(data.success).toBe(false);
       expect(data.error).toContain('Missing driver_id');
+    });
+  });
+
+  // Raw queries bind strings as text; a parameter compared with or written to
+  // a uuid column must carry ::uuid.
+  describe('uuid parameters', () => {
+    const DRIVER_ID = '22222222-2222-2222-2222-222222222222';
+    const PROFILE_ID = '33333333-3333-3333-3333-333333333333';
+    const callWith = (fragment: string) =>
+      mockRawQuery.mock.calls.find(
+        ([sql]: [string]) => typeof sql === 'string' && sql.includes(fragment)
+      );
+    const putRequest = () =>
+      new NextRequest('http://localhost:3000/api/tracking/drivers', {
+        method: 'PUT',
+        body: JSON.stringify({ driver_id: DRIVER_ID, is_on_duty: true }),
+      });
+
+    beforeEach(() => mockRawQuery.mockResolvedValue([]));
+
+    it('casts the driver id in the DRIVER ownership check', async () => {
+      mockWithAuth.mockResolvedValue({
+        success: true,
+        context: { user: { id: PROFILE_ID, type: 'DRIVER' } },
+      });
+
+      await PUT(putRequest());
+
+      expect(callWith('SELECT id FROM drivers')?.[0]).toMatch(/WHERE id = \$1::uuid AND/);
+    });
+
+    it('casts the driver id in the UPDATE filter', async () => {
+      await PUT(putRequest());
+
+      const update = callWith('UPDATE drivers');
+      expect(update?.[0]).toMatch(/WHERE id = \$2::uuid RETURNING/);
+      expect(update?.[1]).toEqual([true, DRIVER_ID]);
+    });
+
+    it('casts the auth link ids in the INSERT', async () => {
+      const request = new NextRequest('http://localhost:3000/api/tracking/drivers', {
+        method: 'POST',
+        body: JSON.stringify({ profile_id: PROFILE_ID }),
+      });
+
+      await POST(request);
+
+      expect(callWith('INSERT INTO drivers')?.[0]).toMatch(
+        /VALUES \(\(SELECT id FROM auth\.users WHERE id = \$1::uuid\), \$2::uuid, \$3,/
+      );
+    });
+
+    it('casts the driver id in the DELETE', async () => {
+      const request = new NextRequest(`http://localhost:3000/api/tracking/drivers/${DRIVER_ID}`, {
+        method: 'DELETE',
+      });
+
+      await DELETE(request);
+
+      const del = callWith('DELETE FROM drivers');
+      expect(del?.[0]).toMatch(/WHERE id = \$1::uuid RETURNING/);
+      expect(del?.[1]).toEqual([DRIVER_ID]);
     });
   });
 });
