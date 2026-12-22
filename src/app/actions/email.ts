@@ -2,7 +2,7 @@
 "use server";
 
 import { Resend } from "resend";
-import * as cheerio from "cheerio";
+import { parseRegistrationMessage } from "@/lib/email/parse-registration-message";
 import { SpamProtectionManager, extractClientIp } from "@/lib/spam-protection";
 import { verifyRecaptchaToken } from "@/lib/recaptcha";
 import { headers } from "next/headers";
@@ -238,7 +238,7 @@ const createEmailContent = async (data: FormInputs, type: string) => {
   switch (type) {
     case "vendor":
     case "client":
-      const registration = parseRegistration(data.message);
+      const registration = parseRegistrationMessage(data.message);
       subject = `New ${registration.userType} Registration - Ready Set`;
       html = createRegistrationHTML(registration);
       break;
@@ -259,16 +259,6 @@ const createEmailContent = async (data: FormInputs, type: string) => {
   }
 
   return { subject, html };
-};
-
-const parseRegistration = (message: string) => {
-  const $ = cheerio.load(message);
-  return {
-    userType: $('p:contains("User Type:")').text().split(": ")[1],
-    name: $('p:contains("Name:")').text().split(": ")[1],
-    email: $('p:contains("Email:")').text().split(": ")[1],
-    company: $('p:contains("Company:")').text().split(": ")[1],
-  };
 };
 
 const parseDelivery = (message: string) => {
