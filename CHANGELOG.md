@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.16.1](https://github.com/ReadySet1/ready-set/compare/v2.16.0...v2.16.1) (2026-12-22)
+
+
+### Fixed
+
+* **auth:** centralize role assignment rules for account routes ([68efd32](https://github.com/ReadySet1/ready-set/commit/68efd321eff7eded183e30128fec1a932f9bd004))
+* **auth:** confirm the session with Supabase before signing out on expiry ([61f9f7a](https://github.com/ReadySet1/ready-set/commit/61f9f7a47809e4f95bc079330ac5c56c0793b864))
+* **auth:** confirm the session with Supabase before signing out on expiry ([d5371c2](https://github.com/ReadySet1/ready-set/commit/d5371c25182ed5c055a65a93c18ac72632ea9c61))
+* **deps:** override transitive packages with open security advisories ([0be3023](https://github.com/ReadySet1/ready-set/commit/0be3023f83ec89938bc600488eb2fb7e50007f9f))
+* **deps:** override transitive packages with open security advisories ([1528a72](https://github.com/ReadySet1/ready-set/commit/1528a72995fe9de147f05d20d00719414e4f85b9))
+* **driver:** keep only the record of a queued photo once it is synced ([643b58e](https://github.com/ReadySet1/ready-set/commit/643b58e803505b50f11fd87cc0de13af6e09ca81))
+* **driver:** read the pending photos of the offline queue with a full scan ([b557703](https://github.com/ReadySet1/ready-set/commit/b55770354a348150a5d915ac52f61f30fd8b48ee))
+* **driver:** read the pending photos of the offline queue with a full scan ([8eee951](https://github.com/ReadySet1/ready-set/commit/8eee951e2f577a376586dec0a21ce43e31678b7b))
+* **tracking:** cast the driver id in the tracking test route insert ([96ac6e0](https://github.com/ReadySet1/ready-set/commit/96ac6e0dcf6ae5de25d050a07768a3871f2754f3))
+* **tracking:** cast uuid parameters in raw tracking queries ([20ed406](https://github.com/ReadySet1/ready-set/commit/20ed4068bec7b840591b0559145abb008402e425))
+* **tracking:** cast uuid parameters in raw tracking queries ([7b13e4b](https://github.com/ReadySet1/ready-set/commit/7b13e4bb9f4fed7beb93c95125153418dbb2c2d3))
+
+
+### Security
+
+* enforce role assignment rules in account routes ([25477a6](https://github.com/ReadySet1/ready-set/commit/25477a6efd1f032ad2743dbe11d72eaa26716636))
+* remove the secret-based role promotion route ([4e60b21](https://github.com/ReadySet1/ready-set/commit/4e60b2148273bf7704fa7dca91bc4d47b9ce081e))
+
+
+### Documentation
+
+* add PARTNER_MANIFEST_ALLOWED_HOSTS to .env.example ([43988f4](https://github.com/ReadySet1/ready-set/commit/43988f4ba07de89cd57a19ab8e052b5b3d2985a0))
+* add PARTNER_MANIFEST_ALLOWED_HOSTS to .env.example ([ee2da43](https://github.com/ReadySet1/ready-set/commit/ee2da4369b56d86a1c7d31d096c4e34935fe5a5a))
+
 ## [2.16.0](https://github.com/ReadySet1/ready-set/compare/v2.15.0...v2.16.0) (2026-12-21)
 
 
