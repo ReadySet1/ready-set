@@ -126,17 +126,15 @@ export class PODUploadStore {
 
   /**
    * Get all unsynced POD uploads
+   * Note: a boolean is not a valid IndexedDB key, so the store is scanned and
+   * filtered (same approach as locationStore).
    */
   async getUnsyncedUploads(): Promise<StoredPODUpload[]> {
     if (!this.db) await this.init();
 
     try {
-      const uploads = await this.db!.getAllFromIndex(
-        this.STORE_NAME,
-        'by-synced',
-        false
-      );
-      return uploads;
+      const allUploads = await this.db!.getAll(this.STORE_NAME);
+      return allUploads.filter(upload => !upload.synced);
     } catch (error) {
       console.error('Failed to get unsynced POD uploads:', error);
       return [];

@@ -24,6 +24,8 @@ export interface PODSyncResult {
   success: boolean;
   error?: string;
   url?: string;
+  /** The server did not accept the session; the photo stays queued. */
+  authRejected?: boolean;
 }
 
 /**
@@ -45,6 +47,9 @@ export interface UsePODOfflineQueueReturn {
 }
 
 const MAX_SYNC_ATTEMPTS = 10;
+// A rejected session is not a fault of the photo: it stays queued without
+// counting an attempt and is retried on the next trigger.
+const AUTH_REJECTED_STATUSES = [401, 403];
 const CLEANUP_DAYS = 7;
 const SYNC_CHECK_INTERVAL = 30000; // 30 seconds
 
@@ -169,6 +174,15 @@ export function usePODOfflineQueue(): UsePODOfflineQueueReturn {
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
+        if (AUTH_REJECTED_STATUSES.includes(response.status)) {
+          return {
+            id: upload.id,
+            deliveryId: upload.deliveryId,
+            success: false,
+            error: errorData.error || `Upload failed with status ${response.status}`,
+            authRejected: true,
+          };
+        }
         throw new Error(errorData.error || `Upload failed with status ${response.status}`);
       }
 
@@ -234,6 +248,9 @@ export function usePODOfflineQueue(): UsePODOfflineQueueReturn {
       for (const upload of pendingUploads) {
         const result = await syncSingleUpload(upload);
         results.push(result);
+
+        // The rest of the queue would be rejected with the same session.
+        if (result.authRejected) break;
 
         // Small delay between uploads to avoid overwhelming the server
         if (pendingUploads.indexOf(upload) < pendingUploads.length - 1) {

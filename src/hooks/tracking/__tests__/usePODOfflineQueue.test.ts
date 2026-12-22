@@ -420,9 +420,37 @@ describe('usePODOfflineQueue', () => {
       expect(mockPODStore.markAsSynced).toHaveBeenCalledWith('pod-123');
     });
 
-    it('counts a rejected sync as a failed attempt', async () => {
-      mockWithBearerAuth.mockResolvedValue({ Authorization: 'Bearer test-token' });
-      mockPODStore.getUnsyncedUploads.mockResolvedValue([mockStoredUpload]);
+    it.each([401, 403])(
+      'keeps the photo queued without counting an attempt when the server answers %i',
+      async (status) => {
+        mockWithBearerAuth.mockResolvedValue({ Authorization: 'Bearer test-token' });
+        mockPODStore.getUnsyncedUploads.mockResolvedValue([mockStoredUpload]);
+        (global.fetch as jest.Mock).mockResolvedValue({
+          ok: false,
+          status,
+          json: () => Promise.resolve({ error: 'Unauthorized' }),
+        });
+
+        const { result } = renderHook(() => usePODOfflineQueue());
+
+        let syncResults: any[];
+        await act(async () => {
+          syncResults = await result.current.syncPendingUploads();
+        });
+
+        expect(syncResults![0].success).toBe(false);
+        expect(syncResults![0].authRejected).toBe(true);
+        expect(mockPODStore.incrementSyncAttempts).not.toHaveBeenCalled();
+        expect(mockPODStore.deleteUpload).not.toHaveBeenCalled();
+        expect(mockPODStore.markAsSynced).not.toHaveBeenCalled();
+      }
+    );
+
+    it('stops the pass when the session is rejected', async () => {
+      mockPODStore.getUnsyncedUploads.mockResolvedValue([
+        mockStoredUpload,
+        { ...mockStoredUpload, id: 'pod-456' },
+      ]);
       (global.fetch as jest.Mock).mockResolvedValue({
         ok: false,
         status: 401,
@@ -436,9 +464,9 @@ describe('usePODOfflineQueue', () => {
         syncResults = await result.current.syncPendingUploads();
       });
 
-      expect(syncResults![0].success).toBe(false);
-      expect(mockPODStore.incrementSyncAttempts).toHaveBeenCalledWith('pod-123');
-      expect(mockPODStore.markAsSynced).not.toHaveBeenCalled();
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(syncResults!).toHaveLength(1);
+      expect(syncResults![0].id).toBe('pod-123');
     });
   });
 
