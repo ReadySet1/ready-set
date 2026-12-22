@@ -13,6 +13,7 @@ import {
   DEFAULT_RETRY_CONFIG,
   DEFAULT_VALIDATION_CONFIG
 } from "@/lib/upload-error-handler";
+import { reportUploadError } from "@/lib/upload-error-recorder";
 import { UploadSecurityManager } from "@/lib/upload-security";
 import { UploadErrorType, ErrorResponse } from "@/types/upload";
 import type { Database } from '@/types/supabase';
@@ -160,7 +161,7 @@ export async function POST(request: NextRequest) {
       );
 
       UploadErrorHandler.logError(rateLimitError, { fileName: file.name, entityId, entityType });
-      await UploadErrorHandler.reportError(rateLimitError);
+      reportUploadError(rateLimitError);
 
       return NextResponse.json(
         {
@@ -178,7 +179,7 @@ export async function POST(request: NextRequest) {
     const validationError = FileValidator.validateFile(file, DEFAULT_VALIDATION_CONFIG);
     if (validationError) {
       UploadErrorHandler.logError(validationError, { fileName: file.name, entityId, entityType });
-      await UploadErrorHandler.reportError(validationError);
+      reportUploadError(validationError);
 
       return NextResponse.json(
         {
@@ -200,7 +201,7 @@ export async function POST(request: NextRequest) {
         entityType,
         scanResults: securityCheck.scanResults
       });
-      await UploadErrorHandler.reportError(securityCheck.error!);
+      reportUploadError(securityCheck.error!);
 
       return NextResponse.json(
         {
@@ -575,7 +576,7 @@ export async function POST(request: NextRequest) {
         entityType,
         originalStorageError: storageError.message
       });
-      await UploadErrorHandler.reportError(uploadError);
+      reportUploadError(uploadError);
 
       // Build response with conditional details using typed interface
       return NextResponse.json(
@@ -876,7 +877,7 @@ export async function POST(request: NextRequest) {
         entityType,
         dbData
       });
-      await UploadErrorHandler.reportError(dbError);
+      reportUploadError(dbError);
 
       return NextResponse.json(
         {
@@ -1002,7 +1003,7 @@ export async function POST(request: NextRequest) {
       originalError: error?.message,
       originalStack: error?.stack
     });
-    await UploadErrorHandler.reportError(uploadError);
+    reportUploadError(uploadError);
 
     // Build response with conditional diagnostics using typed interface
     return NextResponse.json(

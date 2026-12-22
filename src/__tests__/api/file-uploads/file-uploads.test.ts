@@ -51,6 +51,7 @@ jest.mock('@/lib/upload-error-handler', () => ({
   },
 }));
 jest.mock('@/lib/upload-security');
+jest.mock('@/lib/upload-error-recorder', () => ({ reportUploadError: jest.fn() }));
 jest.mock('@/utils/file-service', () => ({
   STORAGE_BUCKETS: { DEFAULT: 'default-bucket' },
   initializeStorageBuckets: jest.fn(),

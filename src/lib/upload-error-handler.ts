@@ -379,6 +379,9 @@ export class UploadErrorHandler {
     }
   }
 
+  // Browser-side reporter: /api/upload-errors accepts reports from signed-in
+  // callers only. Server code records errors in-process with
+  // reportUploadError() from '@/lib/upload-error-recorder' instead.
   static async reportError(error: UploadError, userId?: string): Promise<void> {
     // Fire-and-forget error reporting to avoid blocking the upload response
     // Don't await the fetch call - let it run in the background
