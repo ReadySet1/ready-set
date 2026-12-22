@@ -467,6 +467,12 @@ describe('usePODOfflineQueue', () => {
       expect(global.fetch).toHaveBeenCalledTimes(1);
       expect(syncResults!).toHaveLength(1);
       expect(syncResults![0].id).toBe('pod-123');
+      expect(addSentryBreadcrumb).toHaveBeenCalledWith('POD sync completed', expect.objectContaining({
+        total: 2,
+        attempted: 1,
+        failed: 0,
+        authRejected: true,
+      }));
     });
   });
 

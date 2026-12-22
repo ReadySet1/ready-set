@@ -176,6 +176,8 @@ export class PODUploadStore {
 
   /**
    * Mark a POD upload as synced
+   * The photo bytes are dropped: nothing reads them after sync, and pending
+   * reads scan the whole store.
    */
   async markAsSynced(id: string): Promise<void> {
     if (!this.db) await this.init();
@@ -184,6 +186,7 @@ export class PODUploadStore {
       const upload = await this.db!.get(this.STORE_NAME, id);
       if (upload) {
         upload.synced = true;
+        upload.fileData = new ArrayBuffer(0);
         await this.db!.put(this.STORE_NAME, upload);
       }
     } catch (error) {

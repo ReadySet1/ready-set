@@ -19,6 +19,12 @@ const mockDb = {
     }
     return [];
   }),
+  get: jest.fn(async (_store: string, id: string) => mockRows.find((row) => row.id === id)),
+  put: jest.fn(async (_store: string, value: StoredPODUpload) => {
+    const index = mockRows.findIndex((row) => row.id === value.id);
+    if (index >= 0) mockRows[index] = value;
+    return value.id;
+  }),
   close: jest.fn(),
 };
 
@@ -62,5 +68,22 @@ describe('PODUploadStore pending reads', () => {
     const store = new PODUploadStore();
 
     await expect(store.getUnsyncedCount()).resolves.toBe(2);
+  });
+});
+
+describe('PODUploadStore markAsSynced', () => {
+  beforeEach(() => {
+    mockRows.length = 0;
+    mockRows.push(makeUpload('pending-a', false));
+  });
+
+  it('drops the photo bytes of a synced upload', async () => {
+    const store = new PODUploadStore();
+
+    await store.markAsSynced('pending-a');
+
+    const saved = mockRows.find((row) => row.id === 'pending-a');
+    expect(saved?.synced).toBe(true);
+    expect(saved?.fileData.byteLength).toBe(0);
   });
 });

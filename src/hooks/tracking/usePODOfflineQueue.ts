@@ -272,8 +272,10 @@ export function usePODOfflineQueue(): UsePODOfflineQueueReturn {
 
       addSentryBreadcrumb('POD sync completed', {
         total: pendingUploads.length,
+        attempted: results.length,
         successful: results.filter(r => r.success).length,
-        failed: results.filter(r => !r.success).length,
+        failed: results.filter(r => !r.success && !r.authRejected).length,
+        authRejected: results.some(r => r.authRejected),
       });
 
       return results;
