@@ -136,7 +136,6 @@
     "@upstash/redis": "^1.37.0",
     "bcryptjs": "^3.0.3",
     "browser-image-compression": "^2.0.2",
-    "cheerio": "^1.2.0",
     "class-variance-authority": "^0.7.1",
     "cloudinary": "^2.9.0",
     "clsx": "^2.1.1",
