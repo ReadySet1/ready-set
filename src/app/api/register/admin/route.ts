@@ -8,6 +8,7 @@ import { Prisma } from '@prisma/client';
 import { UserStatus, UserType, PrismaClientKnownRequestError } from '@/types/prisma';
 import { sendUserWelcomeEmail } from "@/services/email-notification";
 import { normalizeStateCode } from "@/lib/utils/state-code";
+import { canGrantRole, parseRole } from "@/lib/auth/role-assignment";
 
 interface AdminRegistrationRequest {
   name: string;
@@ -42,6 +43,31 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: "Missing required fields", missingFields },
         { status: 400 }
+      );
+    }
+
+    // The new account's role must be a known role the caller may grant
+    const requestedRole = parseRole(body.userType);
+    if (!requestedRole) {
+      return NextResponse.json(
+        { error: "Invalid user type" },
+        { status: 400 }
+      );
+    }
+
+    const sessionClient = await createClient();
+    const { data: { user: caller } } = await sessionClient.auth.getUser();
+    const callerProfile = caller?.email
+      ? await prisma.profile.findUnique({
+          where: { email: caller.email },
+          select: { type: true },
+        })
+      : null;
+
+    if (!canGrantRole(callerProfile?.type, requestedRole)) {
+      return NextResponse.json(
+        { error: "Forbidden: You cannot create a user with this role" },
+        { status: 403 }
       );
     }
 
@@ -101,7 +127,7 @@ export async function POST(request: Request) {
       email: body.email.toLowerCase(),
       name: body.name,
       contactNumber: body.phoneNumber,
-      type: body.userType.toUpperCase() as UserType,
+      type: requestedRole,
       status: UserStatus.PENDING,
       street1: body.street1,
       street2: body.street2,

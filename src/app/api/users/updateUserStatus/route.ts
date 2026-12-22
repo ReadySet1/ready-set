@@ -5,6 +5,7 @@ import { createClient } from "@/utils/supabase/server";
 import { UserStatus, UserType } from '@/types/prisma';
 import { UserAuditService } from '@/services/userAuditService';
 import { AuditAction } from '@/types/audit';
+import { canChangeAccountStatus } from '@/lib/auth/role-assignment';
 
 export async function PUT(request: Request) {
   try {
@@ -89,13 +90,20 @@ export async function PUT(request: Request) {
     // Get current user status before update
     const currentUser = await prisma.profile.findUnique({
       where: { id: userId },
-      select: { status: true }
+      select: { status: true, type: true }
     });
 
     if (!currentUser) {
       return NextResponse.json({
         error: "User not found"
       }, { status: 404 });
+    }
+
+    // The caller must be allowed to manage accounts with the target's role
+    if (!canChangeAccountStatus(userData?.type, currentUser.type)) {
+      return NextResponse.json({
+        error: "Forbidden. You cannot change the status of this user."
+      }, { status: 403 });
     }
 
     // Use transaction for update + audit logging

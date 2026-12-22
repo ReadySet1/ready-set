@@ -7,16 +7,7 @@ import { randomUUID } from 'crypto';
 import { sendUserWelcomeEmail } from "@/services/email-notification";
 import { siteUrl } from "@/lib/site-url";
 import { normalizeStateCode } from "@/lib/utils/state-code";
-
-// Map between our form input types and the Prisma enum values
-const userTypeMap: Record<string, string> = {
-  'vendor': 'VENDOR',
-  'client': 'CLIENT',
-  'driver': 'DRIVER',
-  'admin': 'ADMIN',
-  'helpdesk': 'HELPDESK',
-  'super_admin': 'SUPER_ADMIN'
-};
+import { parseSelfServiceRole } from "@/lib/auth/role-assignment";
 
 interface BaseFormData {
   email: string;
@@ -80,6 +71,15 @@ export async function POST(request: Request) {
             (field) => !body[field as keyof RequestBody]
           ),
         },
+        { status: 400 }
+      );
+    }
+
+    // Sign-up is limited to the self-service roles
+    const requestedRole = parseSelfServiceRole(userType);
+    if (!requestedRole) {
+      return NextResponse.json(
+        { error: "Invalid user type" },
         { status: 400 }
       );
     }
@@ -169,7 +169,7 @@ export async function POST(request: Request) {
         options: {
           emailRedirectTo: siteUrl('/auth/callback'),
           data: {
-            userType: userTypeMap[userType] || 'VENDOR',
+            userType: requestedRole,
             name: userType === "driver" || userType === "helpdesk"
               ? (body as DriverFormData | HelpDeskFormData).name
               : (body as VendorFormData | ClientFormData).contact_name,
@@ -241,13 +241,7 @@ export async function POST(request: Request) {
       id: supabaseUserId,
       email: email.toLowerCase(),
       contactNumber: phoneNumber,
-      type: userType === 'vendor' ? UserType.VENDOR : 
-            userType === 'client' ? UserType.CLIENT :
-            userType === 'driver' ? UserType.DRIVER :
-            userType === 'admin' ? UserType.ADMIN :
-            userType === 'helpdesk' ? UserType.HELPDESK :
-            userType === 'super_admin' ? UserType.SUPER_ADMIN : 
-            UserType.VENDOR,
+      type: requestedRole,
       name: userType === "driver" || userType === "helpdesk"
           ? (body as DriverFormData | HelpDeskFormData).name
           : (body as VendorFormData | ClientFormData).contact_name,
