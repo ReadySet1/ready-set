@@ -241,7 +241,7 @@ export async function POST(request: NextRequest) {
             rawExec(
               `
               INSERT INTO driver_locations (driver_id, location, accuracy, speed, is_moving, recorded_at)
-              VALUES ($1, ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography, $4, $5, $6, NOW())
+              VALUES ($1::uuid, ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography, $4, $5, $6, NOW())
               `,
               [driverId, lng, lat, 5.0, 25.5, true],
             )
