@@ -5,8 +5,8 @@
     {
       "version": "2.16.1",
       "date": "2026-12-22",
-      "title": "Release 2.16.1",
-      "summary": "",
+      "title": "A fix for being signed out unexpectedly",
+      "summary": "Coming back to a tab that had been asleep no longer signs you out.",
       "changes": [
         {
           "text": "You are no longer signed out when you return to a tab that was asleep while your session was being renewed.",
