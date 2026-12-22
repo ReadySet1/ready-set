@@ -185,7 +185,7 @@ export async function POST(request: NextRequest) {
         vehicle_number,
         phone_number
       )
-      VALUES ((SELECT id FROM auth.users WHERE id = $1::uuid), $2, $3, $4, $5)
+      VALUES ((SELECT id FROM auth.users WHERE id = $1::uuid), $2::uuid, $3, $4, $5)
       RETURNING
         id,
         user_id,
@@ -259,7 +259,7 @@ export async function PUT(request: NextRequest) {
     // A DRIVER may only update their own record.
     if (auth.context.user.type === 'DRIVER') {
       const owns = await rawQuery<{ id: string }>(
-        `SELECT id FROM drivers WHERE id = $1 AND ${existingDriverOwnershipCondition(2)}`,
+        `SELECT id FROM drivers WHERE id = $1::uuid AND ${existingDriverOwnershipCondition(2)}`,
         [driver_id, auth.context.user.id],
       );
       if (owns.length === 0) {
@@ -294,7 +294,7 @@ export async function PUT(request: NextRequest) {
       paramCounter++;
     }
 
-    query += ` WHERE id = $${paramCounter} RETURNING
+    query += ` WHERE id = $${paramCounter}::uuid RETURNING
       id,
       employee_id,
       is_active,
@@ -358,7 +358,7 @@ export async function DELETE(request: NextRequest) {
     }
 
     const rows = await rawQuery<{ id: string }>(
-      'DELETE FROM drivers WHERE id = $1 RETURNING id',
+      'DELETE FROM drivers WHERE id = $1::uuid RETURNING id',
       [driverId],
     );
 

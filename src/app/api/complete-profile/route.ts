@@ -5,6 +5,7 @@ import { prisma } from "@/utils/prismaDB";
 import { UserType, UserStatus } from "@/types/prisma";
 import { randomUUID } from 'crypto';
 import { normalizeStateCode } from '@/lib/utils/state-code';
+import { parseSelfServiceRole } from '@/lib/auth/role-assignment';
 
 export async function POST(request: NextRequest) {
   try {
@@ -31,17 +32,17 @@ export async function POST(request: NextRequest) {
     const formData = await request.json();
     
     
-    // Map form data to database structure
-    const userTypeMap: Record<string, UserType> = {
-      'vendor': UserType.VENDOR,
-      'client': UserType.CLIENT,
-      'driver': UserType.DRIVER,
-      'admin': UserType.ADMIN,
-      'helpdesk': UserType.HELPDESK,
-      'super_admin': UserType.SUPER_ADMIN
-    };
+    // Profile completion is limited to the self-service roles; client is the
+    // default when no user type is sent.
+    const hasRequestedType =
+      formData.userType !== undefined && formData.userType !== null && formData.userType !== '';
+    const mappedUserType: UserType | null = hasRequestedType
+      ? parseSelfServiceRole(formData.userType)
+      : UserType.CLIENT;
 
-    const mappedUserType = userTypeMap[formData.userType] || UserType.CLIENT;
+    if (!mappedUserType) {
+      return NextResponse.json({ error: "Invalid user type" }, { status: 400 });
+    }
 
     // Prepare profile data
     const profileData = {

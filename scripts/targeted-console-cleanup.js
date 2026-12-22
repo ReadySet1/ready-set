@@ -36,7 +36,6 @@ const highPriorityFiles = [
   'src/app/api/admin/job-applications/[id]/route.ts',
   'src/app/api/admin/job-applications/route.ts',
   'src/app/api/admin/job-applications/stats/route.ts',
-  'src/app/api/admin/make-super-admin/route.ts',
   'src/app/api/auth/current-user/route.ts',
   'src/app/api/auth/redirect/route.ts',
   'src/app/api/auth/session/route.ts',

@@ -758,7 +758,7 @@ describe("/api/tracking/deliveries", () => {
         const driverLookup = mockPrisma.$queryRawUnsafe.mock.calls.find(
           ([sql]) => typeof sql === "string" && sql.includes("FROM drivers")
         );
-        expect(driverLookup?.[0]).toMatch(/WHERE id = \$1\s+AND deleted_at IS NULL/);
+        expect(driverLookup?.[0]).toMatch(/WHERE id = \$1::uuid\s+AND deleted_at IS NULL/);
         expect(driverLookup?.[1]).toBe("driver-1");
         expect(
           mockPrisma.$queryRawUnsafe.mock.calls.some(

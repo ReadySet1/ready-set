@@ -712,4 +712,42 @@ describe('/api/tracking/deliveries/[id] API', () => {
       });
     });
   });
+
+  // Raw queries bind strings as text; a parameter compared with a uuid
+  // column must carry ::uuid.
+  describe('uuid parameters', () => {
+    const DELIVERY_ID = '11111111-1111-1111-1111-111111111111';
+    const params = Promise.resolve({ id: DELIVERY_ID });
+    const deliveryUrl = `http://localhost:3000/api/tracking/deliveries/${DELIVERY_ID}`;
+    const firstQuery = () => (prisma.$queryRawUnsafe as jest.Mock).mock.calls[0];
+
+    beforeEach(() => {
+      (withAuth as jest.Mock).mockResolvedValue({
+        success: true,
+        context: { user: { id: 'admin-123', type: 'ADMIN' } },
+      });
+      (prisma.$queryRawUnsafe as jest.Mock).mockResolvedValue([]);
+    });
+
+    it('casts the delivery id in the GET lookup', async () => {
+      await GET(createGetRequest(deliveryUrl), { params });
+
+      expect(firstQuery()?.[0]).toMatch(/WHERE d\.id = \$1::uuid/);
+      expect(firstQuery()?.[1]).toBe(DELIVERY_ID);
+    });
+
+    it('casts the delivery id in the PUT ownership lookup', async () => {
+      await PUT(createPutRequest(deliveryUrl, { status: DriverStatus.ASSIGNED }), { params });
+
+      expect(firstQuery()?.[0]).toMatch(/WHERE d\.id = \$1::uuid/);
+      expect(firstQuery()?.[1]).toBe(DELIVERY_ID);
+    });
+
+    it('casts the delivery id in the DELETE status lookup', async () => {
+      await DELETE(createDeleteRequest(deliveryUrl), { params });
+
+      expect(firstQuery()?.[0]).toMatch(/WHERE id = \$1::uuid/);
+      expect(firstQuery()?.[1]).toBe(DELIVERY_ID);
+    });
+  });
 });

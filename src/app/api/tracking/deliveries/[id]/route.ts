@@ -47,7 +47,7 @@ export async function GET(
         dr.vehicle_number
       FROM deliveries d
       LEFT JOIN drivers dr ON d.driver_id = dr.id AND dr.deleted_at IS NULL
-      WHERE d.id = $1
+      WHERE d.id = $1::uuid
     `;
 
     const params_array = [id];
@@ -147,7 +147,7 @@ export async function PUT(
     let verifyQuery = `
       SELECT d.driver_id, d.status
       FROM deliveries d
-      WHERE d.id = $1
+      WHERE d.id = $1::uuid
     `;
 
     const verifyResult = await prisma.$queryRawUnsafe<{
@@ -292,7 +292,7 @@ export async function DELETE(
 
     // Check if delivery exists and can be cancelled
     const deliveryResult = await prisma.$queryRawUnsafe<{ status: string }[]>(`
-      SELECT status FROM deliveries WHERE id = $1
+      SELECT status FROM deliveries WHERE id = $1::uuid
     `, id);
 
     if (deliveryResult.length === 0) {
