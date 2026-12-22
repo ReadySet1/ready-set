@@ -43,62 +43,73 @@ describe('POST /api/cater-valley/update-order-status — HMAC verification', () 
     });
   }
 
-  describe('no secret configured (initial rollout state)', () => {
+  // The relay only runs for requests that prove knowledge of the shared
+  // secret. Neither a missing secret nor the legacy enforce flag relaxes that.
+  describe('no secret configured', () => {
     beforeEach(() => {
       delete process.env.CATERVALLEY_INBOUND_WEBHOOK_SECRET;
     });
 
-    it('accepts requests without signature header (back-compat)', async () => {
-      const response = await POST(createRequest({ orderNumber: 'CV-1', status: 'READY' }));
-      expect(response.status).toBe(200);
-    });
+    it.each([undefined, 'false', 'true'])(
+      'answers 503 without relaying (ENFORCE=%s)',
+      async (enforce) => {
+        if (enforce === undefined) delete process.env.ENFORCE_INBOUND_WEBHOOK_HMAC;
+        else process.env.ENFORCE_INBOUND_WEBHOOK_HMAC = enforce;
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        const response = await POST(
+          createRequest(
+            { orderNumber: 'CV-1', status: 'READY' },
+            { [SIGNATURE_HEADER]: 'a'.repeat(64) }
+          )
+        );
+
+        expect(response.status).toBe(503);
+        expect(caterValleyService.updateCaterValleyOrderStatus).not.toHaveBeenCalled();
+        errorSpy.mockRestore();
+      }
+    );
   });
 
-  describe('secret configured, log-only mode (ENFORCE=false)', () => {
+  describe.each([undefined, 'false'])('secret configured, ENFORCE=%s', (enforce) => {
     beforeEach(() => {
       process.env.CATERVALLEY_INBOUND_WEBHOOK_SECRET = SHARED_SECRET;
-      process.env.ENFORCE_INBOUND_WEBHOOK_HMAC = 'false';
+      if (enforce === undefined) delete process.env.ENFORCE_INBOUND_WEBHOOK_HMAC;
+      else process.env.ENFORCE_INBOUND_WEBHOOK_HMAC = enforce;
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
     });
 
-    it('still processes request when signature is missing', async () => {
-      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('answers 401 without relaying when the signature is missing', async () => {
       const response = await POST(createRequest({ orderNumber: 'CV-1', status: 'READY' }));
-      expect(response.status).toBe(200);
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('log-only'),
-        expect.any(Object)
-      );
-      warnSpy.mockRestore();
+      expect(response.status).toBe(401);
+      expect(caterValleyService.updateCaterValleyOrderStatus).not.toHaveBeenCalled();
     });
 
-    it('still processes request when signature is wrong', async () => {
-      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    it('answers 401 without relaying when the signature is wrong', async () => {
       const response = await POST(
         createRequest(
           { orderNumber: 'CV-1', status: 'READY' },
           { [SIGNATURE_HEADER]: 'a'.repeat(64) }
         )
       );
-      expect(response.status).toBe(200);
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('log-only'),
-        expect.objectContaining({ result: 'mismatch' })
-      );
-      warnSpy.mockRestore();
+      expect(response.status).toBe(401);
+      expect(caterValleyService.updateCaterValleyOrderStatus).not.toHaveBeenCalled();
     });
 
-    it('does not warn when signature is valid', async () => {
+    it('relays when the signature is valid', async () => {
       const body = { orderNumber: 'CV-1', status: 'READY' };
       const sig = await signPayload(SHARED_SECRET, JSON.stringify(body));
-      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
       const response = await POST(createRequest(body, { [SIGNATURE_HEADER]: sig }));
       expect(response.status).toBe(200);
-      expect(warnSpy).not.toHaveBeenCalled();
-      warnSpy.mockRestore();
+      expect(caterValleyService.updateCaterValleyOrderStatus).toHaveBeenCalledWith('CV-1', 'READY');
     });
   });
 
-  describe('secret configured, enforced mode (ENFORCE=true)', () => {
+  describe('secret configured, ENFORCE=true', () => {
     beforeEach(() => {
       process.env.CATERVALLEY_INBOUND_WEBHOOK_SECRET = SHARED_SECRET;
       process.env.ENFORCE_INBOUND_WEBHOOK_HMAC = 'true';

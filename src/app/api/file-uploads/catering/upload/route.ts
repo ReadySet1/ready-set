@@ -4,6 +4,7 @@ import { prisma } from '@/utils/prismaDB';
 import { validateUserNotSoftDeleted } from '@/lib/soft-delete-handlers';
 import { v4 as uuidv4 } from 'uuid';
 import { UploadErrorHandler } from '@/lib/upload-error-handler';
+import { reportUploadError } from '@/lib/upload-error-recorder';
 import { ErrorResponse } from '@/types/upload';
 import { buildErrorResponse } from '@/lib/error-response-builder';
 import { RETRY_CONFIG } from '@/config/upload-config';
@@ -167,7 +168,7 @@ export async function POST(request: NextRequest) {
       });
 
       // Report error for tracking
-      await UploadErrorHandler.reportError(uploadError, userId);
+      reportUploadError(uploadError, userId);
 
       // Build typed error response
       return NextResponse.json(
@@ -204,7 +205,7 @@ export async function POST(request: NextRequest) {
     });
 
     // Report error for tracking
-    await UploadErrorHandler.reportError(uploadError);
+    reportUploadError(uploadError);
 
     // Build typed error response
     return NextResponse.json(

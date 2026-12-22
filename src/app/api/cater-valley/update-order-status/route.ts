@@ -49,48 +49,33 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ message: 'Could not read request body' }, { status: 400 });
     }
 
-    // HMAC verification — additive rollout.
-    // ENFORCE_INBOUND_WEBHOOK_HMAC=true rejects unsigned/mismatched requests
-    // with 401. When false (initial rollout while CaterValley adds signing on
-    // their side), failures are logged but the request still processes.
-    const enforceHmac = process.env.ENFORCE_INBOUND_WEBHOOK_HMAC === 'true';
+    // Signature verification is always required before relaying a status to
+    // the partner. The comparison is constant-time (see verifySignature).
+    // ENFORCE_INBOUND_WEBHOOK_HMAC is no longer consulted: no setting of it
+    // makes verification optional.
     const providedSig = request.headers.get(SIGNATURE_HEADER);
     const hmacResult = await verifyInboundHmac(rawBody, providedSig);
 
-    // Misconfiguration guard: when enforcement is ON but the secret is missing,
-    // we MUST NOT silently accept traffic. The original code treated
-    // 'no-secret-configured' as a pass under both modes, so a missing env var
-    // in production would disable HMAC entirely — exactly the failure mode
-    // ENFORCE_INBOUND_WEBHOOK_HMAC was supposed to prevent. Fail closed with
-    // 500 so the misconfig is visible in the partner-facing logs immediately.
-    // See PR #402 pre-landing review #3.
-    if (enforceHmac && hmacResult === 'no-secret-configured') {
+    // Without a configured secret no request can be verified, so none is relayed.
+    if (hmacResult === 'no-secret-configured') {
       console.error(
-        '[CaterValley] CRITICAL: ENFORCE_INBOUND_WEBHOOK_HMAC=true but CATERVALLEY_INBOUND_WEBHOOK_SECRET is unset. ' +
-          'Refusing all inbound webhooks until the secret is configured.'
+        '[CaterValley] CATERVALLEY_INBOUND_WEBHOOK_SECRET is unset. ' +
+          'Status updates are not relayed until the secret is configured.'
       );
       return NextResponse.json(
-        { message: 'Webhook verification misconfigured on the server. Contact support.' },
-        { status: 500 }
+        { message: 'Webhook verification is not configured on the server. Contact support.' },
+        { status: 503 }
       );
     }
 
-    if (hmacResult !== 'ok' && hmacResult !== 'no-secret-configured') {
-      const detail = {
+    if (hmacResult !== 'ok') {
+      console.warn('[CaterValley] Inbound webhook signature check failed — rejecting:', {
         result: hmacResult,
-        enforced: enforceHmac,
         hasSignatureHeader: providedSig !== null,
-      };
-      if (enforceHmac) {
-        console.warn('[CaterValley] Inbound webhook HMAC failed — rejecting:', detail);
-        return NextResponse.json(
-          { message: 'Invalid or missing webhook signature' },
-          { status: 401 }
-        );
-      }
-      console.warn(
-        '[CaterValley] Inbound webhook HMAC failed — log-only mode (request still processed):',
-        detail
+      });
+      return NextResponse.json(
+        { message: 'Invalid or missing webhook signature' },
+        { status: 401 }
       );
     }
 

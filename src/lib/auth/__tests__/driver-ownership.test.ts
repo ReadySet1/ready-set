@@ -15,6 +15,7 @@ import {
   existingDriverOwnershipCondition,
   getActionCaller,
   getDriverForUser,
+  userIsDispatchedDriverForOrder,
   userOwnsDriver,
 } from "../driver-ownership";
 import { prisma } from "@/utils/prismaDB";
@@ -23,7 +24,7 @@ import { createClient } from "@/utils/supabase/server";
 import { getUserRole } from "@/lib/auth";
 
 jest.mock("@/utils/prismaDB", () => ({
-  prisma: { $queryRawUnsafe: jest.fn() },
+  prisma: { $queryRawUnsafe: jest.fn(), dispatch: { findFirst: jest.fn() } },
 }));
 jest.mock("next/headers", () => ({ headers: jest.fn() }));
 jest.mock("@/utils/supabase/server", () => ({ createClient: jest.fn() }));
@@ -349,5 +350,47 @@ describe("authorizeDriverAction", () => {
     await expect(callerMayActOnDriver(DRIVER_ID)).resolves.toBe(true);
     mockQuery.mockResolvedValue([]);
     await expect(callerMayActOnDriver(DRIVER_ID)).resolves.toBe(false);
+  });
+});
+
+describe("userIsDispatchedDriverForOrder", () => {
+  const ORDER_ID = "33333333-3333-4333-8333-333333333333";
+  const findDispatch = (
+    prisma as unknown as { dispatch: { findFirst: jest.Mock } }
+  ).dispatch.findFirst;
+
+  it("is true when the order is dispatched to the user", async () => {
+    findDispatch.mockResolvedValue({ id: "dispatch-1" });
+
+    await expect(userIsDispatchedDriverForOrder(USER_ID, ORDER_ID)).resolves.toBe(true);
+  });
+
+  it("is false when no dispatch links the user to the order", async () => {
+    findDispatch.mockResolvedValue(null);
+
+    await expect(userIsDispatchedDriverForOrder(USER_ID, ORDER_ID)).resolves.toBe(false);
+  });
+
+  it("matches the driver and either order table, skipping deleted orders", async () => {
+    findDispatch.mockResolvedValue(null);
+
+    await userIsDispatchedDriverForOrder(USER_ID, ORDER_ID);
+
+    expect(findDispatch).toHaveBeenCalledWith({
+      where: {
+        driverId: USER_ID,
+        OR: [
+          { cateringRequestId: ORDER_ID, cateringRequest: { deletedAt: null } },
+          { onDemandId: ORDER_ID, onDemand: { deletedAt: null } },
+        ],
+      },
+      select: { id: true },
+    });
+  });
+
+  it("is false without a user or an order", async () => {
+    await expect(userIsDispatchedDriverForOrder("", ORDER_ID)).resolves.toBe(false);
+    await expect(userIsDispatchedDriverForOrder(USER_ID, "")).resolves.toBe(false);
+    expect(findDispatch).not.toHaveBeenCalled();
   });
 });
