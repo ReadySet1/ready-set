@@ -10,9 +10,29 @@ jest.mock('@/services/caterValleyService', () => ({
   ALLOWED_STATUSES: ['CONFIRM', 'READY', 'ON_THE_WAY', 'COMPLETED', 'CANCELLED', 'REFUNDED'],
 }));
 
+// Signature verification has its own suite (update-order-status-hmac.test.ts).
+// Here every request carries a signature that the mocked verifier accepts.
+jest.mock('@/lib/security/hmac', () => ({
+  SIGNATURE_HEADER: 'x-readyset-signature',
+  verifySignature: jest.fn().mockResolvedValue(true),
+}));
+
+const SIGNED_JSON_HEADERS = {
+  'Content-Type': 'application/json',
+  'x-readyset-signature': 'test-signature',
+};
+
 describe('POST /api/cater-valley/update-order-status - Update Order Status', () => {
+  const originalSecret = process.env.CATERVALLEY_INBOUND_WEBHOOK_SECRET;
+
   beforeEach(() => {
     jest.clearAllMocks();
+    process.env.CATERVALLEY_INBOUND_WEBHOOK_SECRET = 'test-shared-secret';
+  });
+
+  afterAll(() => {
+    if (originalSecret === undefined) delete process.env.CATERVALLEY_INBOUND_WEBHOOK_SECRET;
+    else process.env.CATERVALLEY_INBOUND_WEBHOOK_SECRET = originalSecret;
   });
 
   describe('✅ Successful Status Update', () => {
@@ -29,7 +49,7 @@ describe('POST /api/cater-valley/update-order-status - Update Order Status', () 
 
       const request = new Request('http://localhost:3000/api/cater-valley/update-order-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: SIGNED_JSON_HEADERS,
         body: JSON.stringify({
           orderNumber: 'CV-TEST-001',
           status: 'READY',
@@ -54,7 +74,7 @@ describe('POST /api/cater-valley/update-order-status - Update Order Status', () 
 
       const request = new Request('http://localhost:3000/api/cater-valley/update-order-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: SIGNED_JSON_HEADERS,
         body: JSON.stringify({
           orderNumber: 'CV-TEST-002',
           status: 'COMPLETED',
@@ -81,7 +101,7 @@ describe('POST /api/cater-valley/update-order-status - Update Order Status', () 
 
         const request = new Request('http://localhost:3000/api/cater-valley/update-order-status', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: SIGNED_JSON_HEADERS,
           body: JSON.stringify({
             orderNumber: 'CV-TEST-001',
             status,
@@ -109,7 +129,7 @@ describe('POST /api/cater-valley/update-order-status - Update Order Status', () 
     it('should reject invalid JSON', async () => {
       const request = new Request('http://localhost:3000/api/cater-valley/update-order-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: SIGNED_JSON_HEADERS,
         body: 'invalid json{',
       });
 
@@ -120,7 +140,7 @@ describe('POST /api/cater-valley/update-order-status - Update Order Status', () 
     it('should reject missing orderNumber', async () => {
       const request = new Request('http://localhost:3000/api/cater-valley/update-order-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: SIGNED_JSON_HEADERS,
         body: JSON.stringify({
           status: 'READY',
         }),
@@ -133,7 +153,7 @@ describe('POST /api/cater-valley/update-order-status - Update Order Status', () 
     it('should reject missing status', async () => {
       const request = new Request('http://localhost:3000/api/cater-valley/update-order-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: SIGNED_JSON_HEADERS,
         body: JSON.stringify({
           orderNumber: 'CV-TEST-001',
         }),
@@ -146,7 +166,7 @@ describe('POST /api/cater-valley/update-order-status - Update Order Status', () 
     it('should reject invalid status', async () => {
       const request = new Request('http://localhost:3000/api/cater-valley/update-order-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: SIGNED_JSON_HEADERS,
         body: JSON.stringify({
           orderNumber: 'CV-TEST-001',
           status: 'INVALID_STATUS',
@@ -169,7 +189,7 @@ describe('POST /api/cater-valley/update-order-status - Update Order Status', () 
 
       const request = new Request('http://localhost:3000/api/cater-valley/update-order-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: SIGNED_JSON_HEADERS,
         body: JSON.stringify({
           orderNumber: 'CV-NONEXISTENT',
           status: 'READY',
@@ -189,7 +209,7 @@ describe('POST /api/cater-valley/update-order-status - Update Order Status', () 
 
       const request = new Request('http://localhost:3000/api/cater-valley/update-order-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: SIGNED_JSON_HEADERS,
         body: JSON.stringify({
           orderNumber: 'INVALID',
           status: 'READY',
@@ -210,7 +230,7 @@ describe('POST /api/cater-valley/update-order-status - Update Order Status', () 
 
       const request = new Request('http://localhost:3000/api/cater-valley/update-order-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: SIGNED_JSON_HEADERS,
         body: JSON.stringify({
           orderNumber: 'CV-TEST-001',
           status: 'READY',
@@ -228,7 +248,7 @@ describe('POST /api/cater-valley/update-order-status - Update Order Status', () 
 
       const request = new Request('http://localhost:3000/api/cater-valley/update-order-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: SIGNED_JSON_HEADERS,
         body: JSON.stringify({
           orderNumber: 'CV-TEST-001',
           status: 'READY',
@@ -244,7 +264,7 @@ describe('POST /api/cater-valley/update-order-status - Update Order Status', () 
     it('should handle empty orderNumber string', async () => {
       const request = new Request('http://localhost:3000/api/cater-valley/update-order-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: SIGNED_JSON_HEADERS,
         body: JSON.stringify({
           orderNumber: '',
           status: 'READY',
@@ -258,7 +278,7 @@ describe('POST /api/cater-valley/update-order-status - Update Order Status', () 
     it('should handle empty status string', async () => {
       const request = new Request('http://localhost:3000/api/cater-valley/update-order-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: SIGNED_JSON_HEADERS,
         body: JSON.stringify({
           orderNumber: 'CV-TEST-001',
           status: '',
@@ -272,7 +292,7 @@ describe('POST /api/cater-valley/update-order-status - Update Order Status', () 
     it('should be case-sensitive for status', async () => {
       const request = new Request('http://localhost:3000/api/cater-valley/update-order-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: SIGNED_JSON_HEADERS,
         body: JSON.stringify({
           orderNumber: 'CV-TEST-001',
           status: 'ready', // lowercase
@@ -293,7 +313,7 @@ describe('POST /api/cater-valley/update-order-status - Update Order Status', () 
       const longOrderNumber = 'CV-' + 'A'.repeat(500);
       const request = new Request('http://localhost:3000/api/cater-valley/update-order-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: SIGNED_JSON_HEADERS,
         body: JSON.stringify({
           orderNumber: longOrderNumber,
           status: 'READY',
@@ -319,7 +339,7 @@ describe('POST /api/cater-valley/update-order-status - Update Order Status', () 
 
       const request = new Request('http://localhost:3000/api/cater-valley/update-order-status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: SIGNED_JSON_HEADERS,
         body: JSON.stringify({
           orderNumber: 'CV-TEST-001',
           status: 'READY',
