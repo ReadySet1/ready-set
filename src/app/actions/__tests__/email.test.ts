@@ -8,11 +8,6 @@
  */
 jest.mock("next/headers", () => ({ headers: jest.fn() }));
 jest.mock("@/lib/recaptcha", () => ({ verifyRecaptchaToken: jest.fn() }));
-// The global cheerio mock in jest.setup.ts throws when called (it assigns
-// `length` onto a function), which would break the registration template.
-jest.mock("cheerio", () => ({
-  load: jest.fn(() => jest.fn(() => ({ text: () => "" }))),
-}));
 
 const mockSend = jest.fn();
 jest.mock("resend", () => ({
@@ -118,6 +113,16 @@ describe("sendEmail server action", () => {
       success: true,
       message: "Your message was sent successfully.",
     });
+  });
+
+  it("builds the registration email from the fields in the message", async () => {
+    await sendEmail(registrationNotification);
+
+    const sent = mockSend.mock.calls[mockSend.mock.calls.length - 1][0];
+    expect(sent.subject).toBe("New vendor Registration - Ready Set");
+    expect(sent.html).toContain("<p>Name: Vendor</p>");
+    expect(sent.html).toContain("<p>Email: vendor@example.com</p>");
+    expect(sent.html).toContain("<p>Company: Acme</p>");
   });
 
   it("returns validation for messages over 1000 characters", async () => {
