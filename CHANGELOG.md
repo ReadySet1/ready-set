@@ -5,6 +5,60 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.16.0](https://github.com/ReadySet1/ready-set/compare/v2.15.0...v2.16.0) (2026-12-21)
+
+
+### Added
+
+* **partners:** accept CaterCow pickup time, check-in, items and manifest (API v0.5) ([e8456db](https://github.com/ReadySet1/ready-set/commit/e8456dbdf5941b6aebc65a104d183a2551114c53))
+* **partners:** accept CaterCow pickup time, check-in, items and manifest (API v0.5) ([9c4be61](https://github.com/ReadySet1/ready-set/commit/9c4be61d9a95c1d151d909ddb88bc8567e304a51))
+
+
+### Fixed
+
+* **auth:** resolve the user role through Prisma ([66c1970](https://github.com/ReadySet1/ready-set/commit/66c1970a1236260153487df3c106de766647ced6))
+* **auth:** resolve the user role through Prisma ([65d0f42](https://github.com/ReadySet1/ready-set/commit/65d0f426aae28c4399270f983d30864734d52f67))
+* **driver:** send the Bearer token when the offline photo queue syncs ([77be90a](https://github.com/ReadySet1/ready-set/commit/77be90a58dbd5cd3244d5e3ab19e6f94984a6347))
+* **driver:** send the Bearer token when the offline photo queue syncs ([f612971](https://github.com/ReadySet1/ready-set/commit/f6129718d1fc9c0c560d9943b17cd234bec01925))
+* **orders:** accept Bearer auth on the order GET ([ece9db7](https://github.com/ReadySet1/ready-set/commit/ece9db76afddf4437bdd5913c8998982ba03e5dd))
+* **orders:** align caller checks on the stage photo and signature uploads ([9d29ad9](https://github.com/ReadySet1/ready-set/commit/9d29ad93ef996e9f3b1ea7d9c27c4bc6c7747dd7))
+* **orders:** align caller checks on the stage photo and signature uploads ([e656f51](https://github.com/ReadySet1/ready-set/commit/e656f513e7571b51c1956b55ff9defa0267a5770))
+* **orders:** align driver checks on the recipient and return routes ([78b7849](https://github.com/ReadySet1/ready-set/commit/78b7849d3ea0b9b9ff520e3c603ed1cd4e602079))
+* **orders:** align driver checks on the recipient and return routes ([79053da](https://github.com/ReadySet1/ready-set/commit/79053daae78e98f20b48e4a4cd85dc3c651e7111))
+* **orders:** align the pod GET token handling with the order GET ([40b38d2](https://github.com/ReadySet1/ready-set/commit/40b38d2bbff4261f44b7fff30ed2b26291b54391))
+* **orders:** align the pod GET token handling with the order GET ([c843665](https://github.com/ReadySet1/ready-set/commit/c843665866b1c0c031ffe088b774946976aa5ebc))
+* **orders:** answer 500 on order PATCH when the profile lookup fails ([418e08e](https://github.com/ReadySet1/ready-set/commit/418e08e186264ed6a8a527c479981d20d62336ed))
+* **orders:** answer the same 404 on order PATCH ([43d36fc](https://github.com/ReadySet1/ready-set/commit/43d36fc5b0b65835551f32f3579974232030ab1c))
+* **orders:** apply the order read rule to order files and PATCH ([72217cc](https://github.com/ReadySet1/ready-set/commit/72217cc0cf8ba3731f2fbeef4c5db051198bdc90))
+* **orders:** apply the order read rule to the driver-location GET ([3b1b044](https://github.com/ReadySet1/ready-set/commit/3b1b0444b4847ce11c4bb26c9f806f4c12415f88))
+* **orders:** apply the order read rule to the driver-location GET ([3f24b6e](https://github.com/ReadySet1/ready-set/commit/3f24b6e38d766a60c10eb04ae1e311e97e13c9d9))
+* **orders:** apply the order read rule to the files GET ([9055cfb](https://github.com/ReadySet1/ready-set/commit/9055cfb87b9607896e1a45798b0a204e7f1c52e2))
+* **orders:** ignore soft-deleted profiles in the order PATCH role lookup ([8ac595c](https://github.com/ReadySet1/ready-set/commit/8ac595ce251eb207a4812a667f83cbf0941e7158))
+* **orders:** limit driver access to the latest dispatch on the driver-location GET ([c6ce5a5](https://github.com/ReadySet1/ready-set/commit/c6ce5a5a67e2c9759cca11337aa06a1468c42714))
+* **orders:** require an active caller profile on POD read ([e0c2c7a](https://github.com/ReadySet1/ready-set/commit/e0c2c7aaabc7448268efbf40be9ce7f8a6136d77))
+* **orders:** restrict order reads to staff, owner or assigned driver ([6cb73af](https://github.com/ReadySet1/ready-set/commit/6cb73af36e52d6790e09f2fedfb677b9f8152195))
+* **orders:** restrict order reads to staff, owner or assigned driver ([8a6d1cf](https://github.com/ReadySet1/ready-set/commit/8a6d1cf3908b8a4a89c484a38176c9c17997fc60))
+* **orders:** restrict POD reads to staff, owner or assigned driver ([d3e3fe6](https://github.com/ReadySet1/ready-set/commit/d3e3fe67b09e8adc402f1415898b958c748c40ae))
+* **orders:** restrict POD reads to staff, owner or assigned driver ([0feaad0](https://github.com/ReadySet1/ready-set/commit/0feaad0e7befcba5b355dbac275b6aac98b4e9b4))
+* require a staff role on admin order list, driver assignment and user file APIs ([2af21f0](https://github.com/ReadySet1/ready-set/commit/2af21f0af52742bfe2126a11e6063e49bc30c87d))
+* staff role on admin order APIs and vite override ([0835ae2](https://github.com/ReadySet1/ready-set/commit/0835ae233bb25a16a29959a96327f1ddd69123be))
+* stop session-timeout dialog from looping on logout at expiry ([26f99e6](https://github.com/ReadySet1/ready-set/commit/26f99e6f4f06fa3897ad1239e29d2afb7e131661))
+* stop session-timeout dialog from looping on logout at expiry ([249ab6c](https://github.com/ReadySet1/ready-set/commit/249ab6cd10bf5fbb63eab299658d25df5d19b747))
+* **tracking:** align caller checks on the delivery pod route ([c826e29](https://github.com/ReadySet1/ready-set/commit/c826e298f6b1409813178fb08d774f608b41a24e))
+* **tracking:** align caller checks on the delivery pod route ([84e3e2b](https://github.com/ReadySet1/ready-set/commit/84e3e2b3b5597330bd8ecd49b52e7d5129fca041))
+
+
+### Security
+
+* **deps:** drop vulnerable tar by moving @sanity/export to 7.x ([b0bd030](https://github.com/ReadySet1/ready-set/commit/b0bd030474dfec5503204325576e4b51a6e77999))
+* raise the sanity vite override to 8.3.7+ ([70f67c0](https://github.com/ReadySet1/ready-set/commit/70f67c0d25501c3b0dcd9c809928b8d487ab6c2d))
+
+
+### Changed
+
+* **file-uploads:** remove unused client call to update-entity ([2da06bb](https://github.com/ReadySet1/ready-set/commit/2da06bbea27ed50fe6b140cb108fbdd7bd4cbcf3))
+* **file-uploads:** remove unused client call to update-entity ([c11ae7b](https://github.com/ReadySet1/ready-set/commit/c11ae7b8249da1cb6afef6f2c56c323d2a7f2eef))
+
 ## [2.15.0](https://github.com/ReadySet1/ready-set/compare/v2.14.0...v2.15.0) (2026-12-01)
 
 
