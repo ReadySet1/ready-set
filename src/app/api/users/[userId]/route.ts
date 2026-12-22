@@ -19,6 +19,7 @@ import { UserAuditService } from '@/services/userAuditService';
 import { AuditAction } from '@/types/audit';
 import { setProfileAddress, getProfileAddress } from '@/lib/profile/address';
 import { parseProfileCounties } from '@/lib/profile-counties';
+import { canGrantRole, evaluateRoleChange } from '@/lib/auth/role-assignment';
 
 export async function GET(request: NextRequest) {
     try {
@@ -345,6 +346,14 @@ export async function PUT(
       }
     }
 
+    // For create operations, the new account's role must be one the caller may grant
+    if (isCreateOperation && !canGrantRole(requesterProfile?.type, userTypeEnum)) {
+      return NextResponse.json(
+        { error: 'Forbidden: You cannot create a user with this role' },
+        { status: 403 }
+      );
+    }
+
     const profileData: any = {
       // Basic information
       email: requestBody.email,
@@ -511,6 +520,28 @@ export async function PUT(
           { error: 'Cannot update soft-deleted user' },
           { status: 409 }
         );
+      }
+
+      // Apply the role assignment rules to a role sent in the body
+      if (userTypeEnum) {
+        const roleChange = evaluateRoleChange({
+          actorId: user.id,
+          actorRole: requesterProfile?.type,
+          targetId: userId,
+          currentRole: existingUser.type,
+          requestedRole: userTypeEnum,
+        });
+
+        if (!roleChange.allowed) {
+          return NextResponse.json(
+            { error: 'Forbidden: You cannot change the role of this user' },
+            { status: 403 }
+          );
+        }
+
+        if (!roleChange.changed) {
+          delete profileData.type;
+        }
       }
 
       // Use transaction for update + audit logging.
@@ -830,7 +861,7 @@ export async function PATCH(
     // Check if user exists and is not soft-deleted before updating
     const existingUser = await prisma.profile.findUnique({
       where: { id: userId },
-      select: { id: true, deletedAt: true }
+      select: { id: true, deletedAt: true, type: true }
     });
 
     if (!existingUser) {
@@ -845,6 +876,28 @@ export async function PATCH(
         { error: 'Cannot update soft-deleted user' },
         { status: 409 }
       );
+    }
+
+    // Apply the role assignment rules to a role sent in the body
+    if (userTypeEnum) {
+      const roleChange = evaluateRoleChange({
+        actorId: user.id,
+        actorRole: requesterProfile?.type,
+        targetId: userId,
+        currentRole: existingUser.type,
+        requestedRole: userTypeEnum,
+      });
+
+      if (!roleChange.allowed) {
+        return NextResponse.json(
+          { error: 'Forbidden: You cannot change the role of this user' },
+          { status: 403 }
+        );
+      }
+
+      if (!roleChange.changed) {
+        delete updateData.type;
+      }
     }
 
     // Update user profile

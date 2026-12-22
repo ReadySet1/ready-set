@@ -68,6 +68,7 @@ describe('PUT /api/users/updateUserStatus - Update User Status', () => {
 
       // Mock current user status lookup
       (prisma.profile.findUnique as jest.Mock).mockResolvedValue({
+        type: UserType.CLIENT,
         status: UserStatus.PENDING,
       });
 
@@ -117,6 +118,7 @@ describe('PUT /api/users/updateUserStatus - Update User Status', () => {
 
       // Mock current user status lookup
       (prisma.profile.findUnique as jest.Mock).mockResolvedValue({
+        type: UserType.CLIENT,
         status: UserStatus.ACTIVE,
       });
 
@@ -163,6 +165,7 @@ describe('PUT /api/users/updateUserStatus - Update User Status', () => {
 
       // Mock current user status lookup
       (prisma.profile.findUnique as jest.Mock).mockResolvedValue({
+        type: UserType.CLIENT,
         status: UserStatus.ACTIVE,
       });
 
@@ -209,6 +212,7 @@ describe('PUT /api/users/updateUserStatus - Update User Status', () => {
 
       // Mock current user status lookup
       (prisma.profile.findUnique as jest.Mock).mockResolvedValue({
+        type: UserType.CLIENT,
         status: UserStatus.PENDING,
       });
 
@@ -269,7 +273,7 @@ describe('PUT /api/users/updateUserStatus - Update User Status', () => {
       // Prisma fallback for role check + current user status lookup
       (prisma.profile.findUnique as jest.Mock)
         .mockResolvedValueOnce({ type: UserType.ADMIN }) // role check
-        .mockResolvedValueOnce({ status: UserStatus.PENDING }); // current status
+        .mockResolvedValueOnce({ type: UserType.CLIENT, status: UserStatus.PENDING }); // target role + current status
 
       (prisma.$transaction as jest.Mock).mockImplementation(async (callback) => {
         const txMock = {
@@ -576,6 +580,7 @@ describe('PUT /api/users/updateUserStatus - Update User Status', () => {
     it('should handle database connection errors', async () => {
       // Mock current user status lookup
       (prisma.profile.findUnique as jest.Mock).mockResolvedValue({
+        type: UserType.CLIENT,
         status: UserStatus.PENDING,
       });
 
@@ -625,6 +630,7 @@ describe('PUT /api/users/updateUserStatus - Update User Status', () => {
     it('should handle database timeout errors', async () => {
       // Mock current user status lookup
       (prisma.profile.findUnique as jest.Mock).mockResolvedValue({
+        type: UserType.CLIENT,
         status: UserStatus.PENDING,
       });
 
@@ -648,6 +654,7 @@ describe('PUT /api/users/updateUserStatus - Update User Status', () => {
     it('should handle constraint violation errors', async () => {
       // Mock current user status lookup
       (prisma.profile.findUnique as jest.Mock).mockResolvedValue({
+        type: UserType.CLIENT,
         status: UserStatus.PENDING,
       });
 
@@ -692,6 +699,7 @@ describe('PUT /api/users/updateUserStatus - Update User Status', () => {
 
       // Mock current status lookup
       (prisma.profile.findUnique as jest.Mock).mockResolvedValue({
+        type: UserType.CLIENT,
         status: UserStatus.ACTIVE,
       });
 
@@ -744,6 +752,7 @@ describe('PUT /api/users/updateUserStatus - Update User Status', () => {
 
         // Mock current status lookup
         (prisma.profile.findUnique as jest.Mock).mockResolvedValue({
+          type: UserType.CLIENT,
           status: UserStatus.PENDING,
         });
 
@@ -783,6 +792,7 @@ describe('PUT /api/users/updateUserStatus - Update User Status', () => {
 
       // Mock current status lookup
       (prisma.profile.findUnique as jest.Mock).mockResolvedValue({
+        type: UserType.CLIENT,
         status: UserStatus.PENDING,
       });
 
@@ -832,6 +842,7 @@ describe('PUT /api/users/updateUserStatus - Update User Status', () => {
 
       // Mock current status lookup
       (prisma.profile.findUnique as jest.Mock).mockResolvedValue({
+        type: UserType.CLIENT,
         status: UserStatus.ACTIVE,
       });
 

@@ -8,6 +8,7 @@ import { UserStatus, UserType, PrismaClientKnownRequestError, PrismaClientValida
 import { ApiTypeUtils, ApiValidationError, ApiError } from '@/types/api-shared';
 import { withRateLimit, RateLimitConfigs } from '@/lib/rate-limiting';
 import { addSecurityHeaders } from '@/lib/auth-middleware';
+import { canGrantRole } from '@/lib/auth/role-assignment';
 
 // Rate limiting for admin operations
 const adminRateLimit = withRateLimit(RateLimitConfigs.admin);
@@ -348,7 +349,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         return addSecurityHeaders(response);
     }
 
-    
+    // The new account's role must be one the caller may grant
+    if (!canGrantRole(dbUser.type, normalizedType)) {
+        const response = NextResponse.json({ error: "Forbidden: You cannot create a user with this role" }, { status: 403 });
+        return addSecurityHeaders(response);
+    }
+
     // Check if email already exists (with better error handling)
     const existingUser = await prisma.profile.findUnique({ where: { email: data.email } });
     if (existingUser) {
