@@ -82,6 +82,19 @@ describe('useUserData fetchUser', () => {
     expect((await loadUser({ status: 'ARCHIVED' })).status).toBe('pending');
   });
 
+  it.each(['CLIENT', 'VENDOR'])(
+    'uses name as the display name of a %s that has no contact name',
+    async (type) => {
+      const user = await loadUser({ type, contact_name: null, name: 'Jane Doe' });
+      expect(user.displayName).toBe('Jane Doe');
+    },
+  );
+
+  it('prefers the contact name of a client when both are stored', async () => {
+    const user = await loadUser({ contact_name: 'Jane Doe', name: 'Acme Catering' });
+    expect(user.displayName).toBe('Jane Doe');
+  });
+
   it('loads counties as an array from the stored comma-separated string', async () => {
     const user = await loadUser();
     expect(user.counties).toEqual(['Alameda', 'Contra Costa']);

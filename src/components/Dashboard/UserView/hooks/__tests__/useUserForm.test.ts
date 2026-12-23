@@ -61,6 +61,81 @@ describe('useUserForm', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  describe('what Save sends', () => {
+    const formValues = (overrides: Record<string, unknown> = {}) => ({
+      id: 'user-1',
+      displayName: 'Jane Doe',
+      email: 'jane@example.com',
+      contact_number: '4155550100',
+      type: 'client' as const,
+      street1: '1 Main St',
+      street2: '',
+      city: 'San Francisco',
+      state: 'CA',
+      zip: '94105',
+      company_name: 'Acme',
+      website: '',
+      location_number: '',
+      parking_loading: '',
+      counties: ['Alameda', 'Contra Costa'],
+      countiesServed: ['Alameda', 'Contra Costa'],
+      timeNeeded: [],
+      cateringBrokerage: [],
+      provisions: [],
+      frequency: null,
+      headCount: null,
+      status: 'active' as const,
+      name: 'Jane Doe',
+      contact_name: 'Jane Doe',
+      sideNotes: null,
+      ...overrides,
+    });
+
+    const submit = async (overrides: Record<string, unknown> = {}) => {
+      mockFetchUser.mockResolvedValue(null);
+      (fetch as jest.Mock).mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ success: true }),
+      });
+      const { result } = renderHook(() =>
+        useUserForm('user-1', mockFetchUser, mockOnSaveSuccess)
+      );
+      await act(async () => {
+        await result.current.onSubmit(formValues(overrides) as never);
+      });
+      const [, init] = (fetch as jest.Mock).mock.calls[0];
+      return JSON.parse(init.body) as Record<string, unknown>;
+    };
+
+    it('sends the counties of a client as a comma-separated string', async () => {
+      const body = await submit();
+      expect(body.counties).toBe('Alameda,Contra Costa');
+    });
+
+    it.each(['driver', 'helpdesk', 'admin', 'super_admin'])(
+      'leaves counties out for a %s so the stored value is untouched',
+      async (type) => {
+        const body = await submit({ type });
+        expect(body).not.toHaveProperty('counties');
+      },
+    );
+
+    it.each(['client', 'vendor', 'driver'])(
+      'never sends an empty name for a %s',
+      async (type) => {
+        const body = await submit({ type, displayName: '   ' });
+        expect(body).not.toHaveProperty('name');
+        expect(body).not.toHaveProperty('contact_name');
+      },
+    );
+
+    it('sends the display name as name and contact name for a client', async () => {
+      const body = await submit({ displayName: 'New Name' });
+      expect(body.name).toBe('New Name');
+      expect(body.contact_name).toBe('New Name');
+    });
+  });
+
   it('should initialize with default values', () => {
     const { result } = renderHook(() => 
       useUserForm('user-1', mockFetchUser, mockOnSaveSuccess)

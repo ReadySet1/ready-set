@@ -35,9 +35,10 @@ const getDisplayNameByUserType = (
     return name || "";
   }
   
-  // For vendors and clients use 'contactName' field
+  // For vendors and clients use 'contactName'. Accounts created through
+  // public sign-up only have 'name', so fall back to it.
   if (type === "vendor" || type === "client") {
-    return contactName || "";
+    return contactName || name || "";
   }
   
   // Fallback: try contactName first, then name

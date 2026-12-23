@@ -160,8 +160,12 @@ export const useUserForm = (
                         return countiesServed.join(",");
           } else if (type === 'client' && counties && Array.isArray(counties)) {
                         return counties.join(",");
+          } else if (type === 'vendor' || type === 'client') {
+            return null;
           }
-                    return null;
+          // Other user types have no counties: leave the field out so the
+          // stored value is not touched.
+          return undefined;
         })(),
         
         // timeNeeded field in Prisma is String?
@@ -199,6 +203,13 @@ export const useUserForm = (
       }
       
             
+      // Never overwrite a stored name with a blank one: leave both name
+      // fields out and the API keeps what it has.
+      if (!displayName || displayName.trim() === "") {
+        delete submitData.name;
+        delete submitData.contact_name;
+      }
+
       // Get the current auth token
       let authToken = session?.access_token;
       
