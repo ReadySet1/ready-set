@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import toast from "react-hot-toast";
 import { Skeleton } from "@/components/ui/skeleton";
-import { FormProvider } from "react-hook-form";
+import { FormProvider, type FieldErrors } from "react-hook-form";
 import UserProfileTabs from "./UserProfileTabs";
 import UserHeader from "./UserHeader";
 import UserStatusCard from "./Sidebar/UserStatusCard";
@@ -52,6 +52,7 @@ export default function ModernUserProfile({
     watchedValues,
     hasUnsavedChanges,
     onSubmit,
+    onInvalid,
     reset,
     setValue,
     formState: { isDirty },
@@ -160,6 +161,7 @@ export default function ModernUserProfile({
             handleDiscard={handleDiscard}
             handleSubmit={handleSubmit}
             onSubmit={onSubmit}
+            onInvalid={onInvalid}
             hasUnsavedChanges={hasUnsavedChanges}
             loading={loading || isUpdatingStatus}
             isUserProfile={isUserProfile}
@@ -270,6 +272,7 @@ interface HeaderNavigationProps {
   handleDiscard: () => void;
   handleSubmit: any; // Consider using UseFormHandleSubmit<UserFormValues> for better type safety
   onSubmit: (data: UserFormValues) => Promise<void>;
+  onInvalid: (errors: FieldErrors<UserFormValues>) => void;
   hasUnsavedChanges: boolean;
   loading: boolean;
   isUserProfile?: boolean; // Added prop to conditionally hide breadcrumb
@@ -280,6 +283,7 @@ const HeaderNavigation = ({
   handleDiscard,
   handleSubmit,
   onSubmit,
+  onInvalid,
   hasUnsavedChanges,
   loading,
   isUserProfile = false,
@@ -336,7 +340,7 @@ const HeaderNavigation = ({
           </Button>
           <Button
             size="sm"
-            onClick={handleSubmit(onSubmit)}
+            onClick={handleSubmit(onSubmit, onInvalid)}
             disabled={!hasUnsavedChanges || loading}
             className="h-9 bg-gradient-to-r from-blue-500 to-indigo-600 text-white hover:from-blue-600 hover:to-indigo-700 dark:from-blue-600 dark:to-indigo-700 dark:hover:from-blue-700 dark:hover:to-indigo-800"
           >
