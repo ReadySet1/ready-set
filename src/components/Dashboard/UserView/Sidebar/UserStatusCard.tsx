@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { UserFormValues } from "../types";
 import { Control } from "react-hook-form";
 import { useUser } from "@/contexts/UserContext";
+import { roleLabel, roleOptionsFor } from "@/components/User/role-options";
 
 interface UserStatusCardProps {
   watchedValues: UserFormValues;
@@ -18,7 +19,7 @@ interface UserStatusCardProps {
   isUpdatingStatus: boolean;
   loading: boolean;
   handleStatusChange: (status: NonNullable<UserFormValues["status"]>) => Promise<void>;
-  handleRoleChange: (role: string) => Promise<void>;
+  handleRoleChange: (role: string) => Promise<boolean>;
 }
 
 export default function UserStatusCard({
@@ -29,7 +30,14 @@ export default function UserStatusCard({
   handleStatusChange,
   handleRoleChange
 }: UserStatusCardProps) {
-  const { userRole } = useUser();
+  const { userRole, user } = useUser();
+  // Only the roles the signed-in user may assign; empty means read-only.
+  const roleOptions = roleOptionsFor({
+    actorId: user?.id,
+    actorRole: userRole,
+    targetId: watchedValues.id,
+    currentRole: watchedValues.type,
+  });
   const isSuperAdmin = watchedValues.type?.toLowerCase() === "super_admin";
   
   // Status button configurations
@@ -96,15 +104,19 @@ export default function UserStatusCard({
 
           <div className="space-y-3">
             <Label className="text-sm font-medium text-slate-700">Role</Label>
-            {isSuperAdmin ? (
+            {roleOptions.length === 0 ? (
               <div className="mt-2 rounded-lg bg-gradient-to-r from-blue-50 to-indigo-50 p-4 shadow-sm ring-1 ring-blue-100">
                 <div className="flex items-center gap-3">
                   <div className="rounded-full bg-blue-100 p-2">
                     <Shield className="h-5 w-5 text-blue-700" />
                   </div>
                   <div className="space-y-0.5">
-                    <h4 className="font-medium text-blue-900">Super Admin</h4>
-                    <p className="text-sm text-blue-600">Highest level of access</p>
+                    <h4 className="font-medium text-blue-900">{roleLabel(watchedValues.type) || "Unknown"}</h4>
+                    <p className="text-sm text-blue-600">
+                      {isSuperAdmin
+                        ? "Highest level of access"
+                        : "You cannot change this role"}
+                    </p>
                   </div>
                 </div>
               </div>
@@ -115,9 +127,13 @@ export default function UserStatusCard({
                 render={({ field }) => (
                   <Select
                     value={field.value?.toLowerCase() ?? undefined}
-                    onValueChange={(value) => {
+                    onValueChange={async (value) => {
+                      const previous = field.value;
                       field.onChange(value);
-                      handleRoleChange(value);
+                      // A refused change must not stay in the form, or the next Save would send it.
+                      if (!(await handleRoleChange(value))) {
+                        field.onChange(previous);
+                      }
                     }}
                     disabled={loading || isUpdatingStatus}
                   >
@@ -125,16 +141,11 @@ export default function UserStatusCard({
                       <SelectValue placeholder="Select a role" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="vendor">Vendor</SelectItem>
-                      <SelectItem value="client">Client</SelectItem>
-                      <SelectItem value="driver">Driver</SelectItem>
-                      <SelectItem value="helpdesk">Helpdesk</SelectItem>
-                      <SelectItem value="admin">Admin</SelectItem>
-                      {(userRole as string)?.toLowerCase() === "super_admin" && (
-                        <SelectItem value="super_admin">
-                          Super Admin
+                      {roleOptions.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
                         </SelectItem>
-                      )}
+                      ))}
                     </SelectContent>
                   </Select>
                 )}
