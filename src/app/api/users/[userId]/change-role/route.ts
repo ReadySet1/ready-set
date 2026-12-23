@@ -4,6 +4,7 @@ import { createClient } from '@/utils/supabase/server';
 import { UserType } from "@/types/prisma";
 import { UserAuditService } from '@/services/userAuditService';
 import { AuditAction } from '@/types/audit';
+import { assignableRoles, evaluateRoleChange } from '@/lib/auth/role-assignment';
 
 
 export async function POST(request: NextRequest, props: { params: Promise<{ userId: string }> }) {
@@ -23,18 +24,31 @@ export async function POST(request: NextRequest, props: { params: Promise<{ user
       select: { type: true },
     });
 
-    if (requesterProfile?.type !== UserType.SUPER_ADMIN) {
-      return NextResponse.json(
-        { error: 'Forbidden: Only Super Admins can change user roles.' },
+    const forbidden = () =>
+      NextResponse.json(
+        { error: 'Forbidden: You cannot change the role of this user.' },
         { status: 403 }
       );
-    }
 
     if (authUser.id === userId) {
         return NextResponse.json(
             { error: 'Cannot change your own role via this endpoint.' },
             { status: 403 }
         );
+    }
+
+    // Roles that grant nothing are refused before the body or the target are read.
+    const grantsAnyRole = Object.values(UserType).some(
+      (role) =>
+        assignableRoles({
+          actorId: authUser.id,
+          actorRole: requesterProfile?.type,
+          targetId: userId,
+          currentRole: role,
+        }).length > 0
+    );
+    if (!grantsAnyRole) {
+      return forbidden();
     }
 
     const { newRole } = await request.json();
@@ -52,13 +66,40 @@ export async function POST(request: NextRequest, props: { params: Promise<{ user
     // Get current user role before update
     const currentUser = await prisma.profile.findUnique({
       where: { id: userId },
-      select: { type: true }
+      select: { type: true, deletedAt: true }
     });
 
     if (!currentUser) {
       return NextResponse.json(
         { error: 'User not found' },
         { status: 404 }
+      );
+    }
+
+    if (currentUser.deletedAt) {
+      return NextResponse.json(
+        { error: 'Cannot change the role of a deleted user' },
+        { status: 409 }
+      );
+    }
+
+    // Same rules as the main user update route.
+    const roleChange = evaluateRoleChange({
+      actorId: authUser.id,
+      actorRole: requesterProfile?.type,
+      targetId: userId,
+      currentRole: currentUser.type,
+      requestedRole: upperCaseNewRole,
+    });
+
+    if (!roleChange.allowed) {
+      return forbidden();
+    }
+
+    if (!roleChange.changed) {
+      return NextResponse.json(
+        { message: 'User role unchanged' },
+        { status: 200 }
       );
     }
 

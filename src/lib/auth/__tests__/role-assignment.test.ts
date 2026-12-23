@@ -5,6 +5,7 @@ import {
   evaluateRoleChange,
   parseRole,
   parseSelfServiceRole,
+  assignableRoles,
 } from '../role-assignment';
 
 describe('parseRole', () => {
@@ -179,3 +180,47 @@ describe('evaluateRoleChange', () => {
     ).toEqual({ allowed: false, reason: 'not_permitted' });
   });
 });
+
+describe('assignableRoles', () => {
+  const base = { actorId: 'actor-1', targetId: 'target-1' };
+  const roles = (actorRole: unknown, currentRole: unknown) =>
+    assignableRoles({ ...base, actorRole, currentRole });
+
+  it('lets a super admin move an account to any other role', () => {
+    expect(roles('SUPER_ADMIN', 'CLIENT')).toEqual([
+      'SUPER_ADMIN',
+      'ADMIN',
+      'HELPDESK',
+      'VENDOR',
+      'DRIVER',
+    ]);
+  });
+
+  it('lets an admin move an account among helpdesk, client, vendor and driver', () => {
+    expect(roles('ADMIN', 'CLIENT')).toEqual(['HELPDESK', 'VENDOR', 'DRIVER']);
+    expect(roles('admin', 'helpdesk')).toEqual(['CLIENT', 'VENDOR', 'DRIVER']);
+  });
+
+  it('lets a helpdesk user move an account among client, vendor and driver', () => {
+    expect(roles('HELPDESK', 'DRIVER')).toEqual(['CLIENT', 'VENDOR']);
+  });
+
+  it.each([
+    ['ADMIN', 'ADMIN'],
+    ['ADMIN', 'SUPER_ADMIN'],
+    ['HELPDESK', 'HELPDESK'],
+    ['HELPDESK', 'ADMIN'],
+    ['CLIENT', 'DRIVER'],
+    [null, 'CLIENT'],
+    ['ADMIN', undefined],
+  ])('gives %s nothing to assign on a %s account', (actorRole, currentRole) => {
+    expect(roles(actorRole, currentRole)).toEqual([]);
+  });
+
+  it('gives nothing to assign on your own account', () => {
+    expect(
+      assignableRoles({ actorId: 'same', targetId: 'same', actorRole: 'SUPER_ADMIN', currentRole: 'SUPER_ADMIN' })
+    ).toEqual([]);
+  });
+});
+
