@@ -25,8 +25,20 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AlertCircle } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
+import { useUser } from "@/contexts/UserContext";
+import { canGrantRole } from "@/lib/auth/role-assignment";
 
 type UserType = "driver" | "helpdesk";
+
+const USER_TYPE_OPTIONS: readonly { value: UserType; label: string }[] = [
+  { value: "driver", label: "Driver" },
+  { value: "helpdesk", label: "Helpdesk" },
+];
+
+const DESCRIPTION_NOUNS: Record<UserType, string> = {
+  driver: "driver",
+  helpdesk: "helpdesk staff member",
+};
 
 interface FormData {
   name: string;
@@ -47,6 +59,18 @@ const DriverHelpdeskRegistrationForm: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(false);
   const [generalError, setGeneralError] = useState<string | null>(null);
   const router = useRouter();
+  const { userRole } = useUser();
+  // Offer only the account types the signed-in user may create; the API
+  // rejects the rest. Nothing is offered until the role is known.
+  const userTypeOptions = USER_TYPE_OPTIONS.filter((option) =>
+    canGrantRole(userRole, option.value),
+  );
+  const description =
+    userTypeOptions.length > 0
+      ? `Register a new ${userTypeOptions
+          .map((option) => DESCRIPTION_NOUNS[option.value])
+          .join(" or ")}`
+      : "Register a new user";
   const [formData, setFormData] = useState<FormData>({
     name: "",
     email: "",
@@ -162,9 +186,7 @@ const DriverHelpdeskRegistrationForm: React.FC = () => {
     <Card className="w-full">
       <CardHeader>
         <CardTitle>Create New User Account</CardTitle>
-        <CardDescription>
-          Register a new driver or helpdesk staff member
-        </CardDescription>
+        <CardDescription>{description}</CardDescription>
       </CardHeader>
       
       <CardContent>
@@ -196,13 +218,20 @@ const DriverHelpdeskRegistrationForm: React.FC = () => {
               
               <div className="space-y-2">
                 <Label htmlFor="userType">User Type</Label>
-                <Select onValueChange={handleSelectChange} required>
+                <Select
+                  onValueChange={handleSelectChange}
+                  disabled={userTypeOptions.length === 0}
+                  required
+                >
                   <SelectTrigger id="userType">
                     <SelectValue placeholder="Select user type" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="driver">Driver</SelectItem>
-                    <SelectItem value="helpdesk">Helpdesk</SelectItem>
+                    {userTypeOptions.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
