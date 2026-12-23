@@ -172,10 +172,14 @@ export const useUserForm = (
         timeNeeded: timeNeeded && Array.isArray(timeNeeded) ? timeNeeded.join(",") : null,
         
         // cateringBrokerage field in Prisma is String?
-        cateringBrokerage: type === 'vendor' && cateringBrokerage && Array.isArray(cateringBrokerage) ? cateringBrokerage.join(",") : null,
+        cateringBrokerage: type !== 'vendor'
+          ? undefined // not a vendor field: leave the stored value untouched
+          : cateringBrokerage && Array.isArray(cateringBrokerage) ? cateringBrokerage.join(",") : null,
         
         // provisions field - API maps this to 'provide' column in Prisma
-        provisions: type === 'vendor' && provisions && Array.isArray(provisions) ? provisions.join(",") : null,
+        provisions: type !== 'vendor'
+          ? undefined // not a vendor field: leave the stored value untouched
+          : provisions && Array.isArray(provisions) ? provisions.join(",") : null,
         
         // headCount is handled by baseSubmitData as it's number | null
         // frequency is handled by baseSubmitData as it's string | null
@@ -193,9 +197,17 @@ export const useUserForm = (
         submitData.name = displayName;
         submitData.contact_name = data.contact_name || null;
       } else if (type === "vendor" || type === "client") {
-        // For vendors and clients, update both fields to ensure consistency
-        submitData.name = displayName;        // Users list displays this field
-        submitData.contact_name = displayName; // Form expects this field
+        // The form edits the contact name. Mirror it into 'name' (shown in
+        // the users list) only when the two were in step to begin with, so a
+        // distinct stored name, such as a business name, is not replaced.
+        const loadedDisplayName = data.contact_name || data.name || "";
+        const namesInStep = !data.name || data.name === loadedDisplayName;
+        submitData.contact_name = displayName;
+        if (namesInStep) {
+          submitData.name = displayName;
+        } else {
+          delete submitData.name;
+        }
       } else {
         console.warn(`Unexpected user type ${type} in form submission`);
         submitData.name = displayName;

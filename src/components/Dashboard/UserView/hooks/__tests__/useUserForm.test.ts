@@ -129,6 +129,49 @@ describe('useUserForm', () => {
       },
     );
 
+    it.each(['client', 'vendor'])(
+      'keeps a stored name that differs from the contact name of a %s',
+      async (type) => {
+        const body = await submit({
+          type,
+          name: 'Acme Catering',
+          contact_name: 'Jane Doe',
+          displayName: 'Janet Doe',
+        });
+        expect(body).not.toHaveProperty('name');
+        expect(body.contact_name).toBe('Janet Doe');
+      },
+    );
+
+    it('updates both names of a client that only has a name', async () => {
+      const body = await submit({
+        name: 'Jane Doe',
+        contact_name: null,
+        displayName: 'Janet Doe',
+      });
+      expect(body.name).toBe('Janet Doe');
+      expect(body.contact_name).toBe('Janet Doe');
+    });
+
+    it.each(['client', 'driver', 'helpdesk', 'admin', 'super_admin'])(
+      'leaves catering brokerage and provisions out for a %s',
+      async (type) => {
+        const body = await submit({ type });
+        expect(body).not.toHaveProperty('cateringBrokerage');
+        expect(body).not.toHaveProperty('provisions');
+      },
+    );
+
+    it('sends catering brokerage and provisions of a vendor', async () => {
+      const body = await submit({
+        type: 'vendor',
+        cateringBrokerage: ['Foodee', 'Ezcater'],
+        provisions: ['Utensils'],
+      });
+      expect(body.cateringBrokerage).toBe('Foodee,Ezcater');
+      expect(body.provisions).toBe('Utensils');
+    });
+
     it('sends the display name as name and contact name for a client', async () => {
       const body = await submit({ displayName: 'New Name' });
       expect(body.name).toBe('New Name');
