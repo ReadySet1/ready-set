@@ -38,7 +38,12 @@ describe('POST /api/users/[userId]/change-role follows the shared role rules', (
     actorRole: string,
     currentRole: string,
     newRole: string,
-    { actorId = 'actor-id', targetId = 'target-id', deletedAt = null as Date | null } = {}
+    {
+      actorId = 'actor-id',
+      targetId = 'target-id',
+      deletedAt = null as Date | null,
+      actor = {} as { deletedAt?: Date | null; status?: string },
+    } = {}
   ) => {
     (createClient as jest.Mock).mockResolvedValue({
       auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: actorId } }, error: null }) },
@@ -46,7 +51,7 @@ describe('POST /api/users/[userId]/change-role follows the shared role rules', (
     mockPrisma.profile.findUnique.mockImplementation(
       async ({ where }: { where: { id: string } }) =>
         where.id === actorId && actorId !== targetId
-          ? { type: actorRole }
+          ? { type: actorRole, deletedAt: null, status: 'ACTIVE', ...actor }
           : { type: currentRole, deletedAt }
     );
     mockTx.profile.update.mockResolvedValue({ id: targetId, type: newRole });
@@ -81,7 +86,11 @@ describe('POST /api/users/[userId]/change-role follows the shared role rules', (
     if (allowed) {
       expect(response.status).toBe(200);
       expect(mockTx.profile.update).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: 'target-id' }, data: { type: requested } })
+        expect.objectContaining({
+          // Only writes while the account still has the role that was checked.
+          where: { id: 'target-id', type: current, deletedAt: null },
+          data: { type: requested },
+        })
       );
       expect(mockCreateAuditEntry).toHaveBeenCalledTimes(1);
     } else {
@@ -114,5 +123,26 @@ describe('POST /api/users/[userId]/change-role follows the shared role rules', (
 
     expect(response.status).toBe(409);
     expect(mockTx.profile.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['deleted', { deletedAt: new Date() }],
+    ['marked as deleted', { status: 'DELETED' }],
+  ])('refuses a caller whose own account is %s', async (_label, actor) => {
+    const response = await callAs('ADMIN', 'CLIENT', 'VENDOR', { actor });
+
+    expect(response.status).toBe(403);
+    expect(mockTx.profile.update).not.toHaveBeenCalled();
+    expect(mockCreateAuditEntry).not.toHaveBeenCalled();
+  });
+
+  it('answers 409 when the account changed between the check and the write', async () => {
+    mockTx.profile.update.mockRejectedValueOnce(
+      Object.assign(new Error('Record to update not found'), { code: 'P2025' })
+    );
+    // callAs sets the resolved value; the rejection queued above wins once.
+    const response = await callAs('ADMIN', 'CLIENT', 'VENDOR').catch((error) => error);
+    expect(response.status).toBe(409);
+    expect(mockCreateAuditEntry).not.toHaveBeenCalled();
   });
 });

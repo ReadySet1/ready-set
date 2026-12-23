@@ -21,7 +21,7 @@ export async function POST(request: NextRequest, props: { params: Promise<{ user
 
     const requesterProfile = await prisma.profile.findUnique({
       where: { id: authUser.id },
-      select: { type: true },
+      select: { type: true, deletedAt: true, status: true },
     });
 
     const forbidden = () =>
@@ -29,6 +29,11 @@ export async function POST(request: NextRequest, props: { params: Promise<{ user
         { error: 'Forbidden: You cannot change the role of this user.' },
         { status: 403 }
       );
+
+    // A removed account keeps no staff permissions, even with a live session.
+    if (requesterProfile?.deletedAt || requesterProfile?.status === 'DELETED') {
+      return forbidden();
+    }
 
     if (authUser.id === userId) {
         return NextResponse.json(
@@ -105,8 +110,10 @@ export async function POST(request: NextRequest, props: { params: Promise<{ user
 
     // Use transaction for update + audit logging
     const updatedUser = await prisma.$transaction(async (tx) => {
+      // Conditional on the role that was checked: if the account changed in
+      // the meantime the update matches nothing and fails with P2025.
       const updated = await tx.profile.update({
-        where: { id: userId },
+        where: { id: userId, type: currentUser.type, deletedAt: null },
         data: { type: upperCaseNewRole as UserType },
         select: {
           id: true,
@@ -136,6 +143,12 @@ export async function POST(request: NextRequest, props: { params: Promise<{ user
       { status: 200 }
     );
   } catch (error) {
+    if ((error as { code?: string } | null)?.code === 'P2025') {
+      return NextResponse.json(
+        { error: 'This user changed while the role was being updated. Reload and try again.' },
+        { status: 409 }
+      );
+    }
     console.error('Error changing user role:', error);
     return NextResponse.json(
       { error: 'Internal server error' },
