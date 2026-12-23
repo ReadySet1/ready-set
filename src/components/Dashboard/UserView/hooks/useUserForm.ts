@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useForm, UseFormReturn } from "react-hook-form";
+import { useForm, UseFormReturn, FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import toast from "react-hot-toast";
@@ -8,7 +8,7 @@ import { createClient } from "@/utils/supabase/client";
 import { useUser } from "@/contexts/UserContext";
 
 // Validation schema for user form
-const userFormSchema = z.object({
+export const userFormSchema = z.object({
   id: z.string(),
   displayName: z.string(),
   name: z.string().nullable().optional(),
@@ -45,6 +45,7 @@ type ExtendedUseFormReturn = UseFormReturn<UserFormValues> & {
   watchedValues: UserFormValues;
   hasUnsavedChanges: boolean;
   onSubmit: (data: UserFormValues) => Promise<void>;
+  onInvalid: (errors: FieldErrors<UserFormValues>) => void;
 };
 
 export const useUserForm = (
@@ -271,6 +272,18 @@ export const useUserForm = (
     }
   };
 
+  // Validation failed before anything was sent: say which fields, so Save
+  // never looks like it did nothing.
+  const onInvalid = (errors: FieldErrors<UserFormValues>) => {
+    const fields = Object.keys(errors);
+    console.error("User form validation failed:", errors);
+    toast.error(
+      fields.length > 0
+        ? `Could not save. Check these fields: ${fields.join(", ")}.`
+        : "Could not save. Check the form and try again."
+    );
+  };
+
   // Watch form values
   const watchedValues = methods.watch();
   const hasUnsavedChanges = methods.formState.isDirty;
@@ -280,6 +293,7 @@ export const useUserForm = (
     ...methods,
     watchedValues,
     hasUnsavedChanges,
-    onSubmit
+    onSubmit,
+    onInvalid
   };
 };

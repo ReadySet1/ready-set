@@ -7,6 +7,20 @@ import { useUser } from "@/contexts/UserContext";
 import { useUploadFile } from "@/hooks/use-upload-file"; // Keep this import
 import { User, UserFormValues } from "../types";
 import { UseFormSetValue } from "react-hook-form"; // Import UseFormSetValue
+import { parseProfileCounties } from "@/lib/profile-counties";
+
+const FORM_STATUSES = ["active", "pending", "deleted"] as const;
+
+// The API returns the stored status in uppercase (ACTIVE); the form works in
+// lowercase. Anything missing or unknown is shown as pending.
+const toFormStatus = (
+  status: unknown
+): NonNullable<UserFormValues["status"]> => {
+  const lower = typeof status === "string" ? status.toLowerCase() : "";
+  return (
+    FORM_STATUSES.find((formStatus) => formStatus === lower) ?? "pending"
+  );
+};
 
 // Helper function to get the correct display name based on user type
 const getDisplayNameByUserType = (
@@ -107,8 +121,8 @@ export const useUserData = (
 
         // Counties - Use the array provided by the API (already split)
         countiesServed: Array.isArray(data.countiesServed) ? data.countiesServed : [],
-        // Keep original string if needed elsewhere, ensure it's a string or fallback
-        counties: typeof data.counties === 'string' ? data.counties : "",
+        // Stored as a comma-separated string; the form edits it as an array
+        counties: parseProfileCounties(data.counties),
 
         // Time Needed - Parse array or comma-separated string from API
         timeNeeded: Array.isArray(data.timeNeeded)
@@ -132,7 +146,7 @@ export const useUserData = (
               : []),
         frequency: data.frequency || null,
         headCount: data.headCount ?? null,
-        status: data.status || "pending",
+        status: toFormStatus(data.status),
         name: data.name,
         contact_name: data.contact_name,
         sideNotes: data.sideNotes

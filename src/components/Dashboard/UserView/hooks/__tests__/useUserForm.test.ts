@@ -42,6 +42,25 @@ describe('useUserForm', () => {
     (fetch as jest.Mock).mockClear();
   });
 
+  it('tells the user which fields failed validation instead of failing silently', () => {
+    const { result } = renderHook(() =>
+      useUserForm('user-1', mockFetchUser, mockOnSaveSuccess)
+    );
+
+    act(() => {
+      result.current.onInvalid({
+        status: { type: 'invalid_enum_value', message: 'Invalid enum value' },
+        counties: { type: 'invalid_type', message: 'Expected array' },
+      });
+    });
+
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    const message = (toast.error as jest.Mock).mock.calls[0][0] as string;
+    expect(message).toContain('status');
+    expect(message).toContain('counties');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('should initialize with default values', () => {
     const { result } = renderHook(() => 
       useUserForm('user-1', mockFetchUser, mockOnSaveSuccess)
