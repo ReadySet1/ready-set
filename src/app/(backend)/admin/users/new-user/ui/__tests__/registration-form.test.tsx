@@ -89,6 +89,27 @@ describe("DriverHelpdeskRegistrationForm user type options", () => {
     );
   });
 
+  it("keeps submit disabled without a warning while the role is loading", () => {
+    renderAs(null, true);
+    expect(screen.getByRole("button", { name: "Create Account" })).toBeDisabled();
+    expect(
+      screen.queryByText(/could not confirm which account types/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("explains and blocks submit when the role cannot be resolved", () => {
+    renderAs(null, false);
+    expect(
+      screen.getByText(/could not confirm which account types/i),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create Account" })).toBeDisabled();
+  });
+
+  it("keeps submit enabled when at least one type can be created", () => {
+    renderAs("helpdesk");
+    expect(screen.getByRole("button", { name: "Create Account" })).toBeEnabled();
+  });
+
   it("describes only the types the signed-in user can create", () => {
     renderAs("helpdesk");
     expect(screen.getByText("Register a new driver")).toBeInTheDocument();
