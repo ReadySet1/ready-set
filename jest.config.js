@@ -9,6 +9,8 @@ const createJestConfig = nextJest({
 const customJestConfig = {
   setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],
   testEnvironment: 'jsdom',
+  // Local runs share the machine with other suites and agents; CI keeps Jest's default.
+  ...(process.env.CI ? {} : { maxWorkers: 2 }),
   // Use V8 coverage provider instead of babel-plugin-istanbul
   // This prevents instrumentation errors with mock objects in test files
   coverageProvider: 'v8',
