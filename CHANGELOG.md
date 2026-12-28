@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.16.2](https://github.com/ReadySet1/ready-set/compare/v2.16.1...v2.16.2) (2026-12-28)
+
+
+### Fixed
+
+* align the new-user page copy with the offered types and block submit when the role is unknown ([d4b25e3](https://github.com/ReadySet1/ready-set/commit/d4b25e3d94b555fd3f4147cf4f3cc69b0a664a9c))
+* **cater-valley:** always verify the signature before relaying an order status ([eb9b158](https://github.com/ReadySet1/ready-set/commit/eb9b1582683d28ad915e9f86b12c4b9a7a3351e9))
+* **file-uploads:** derive the upload target on the server and check who may attach to it ([22f55b2](https://github.com/ReadySet1/ready-set/commit/22f55b243615f88759071f55eda584e705d575eb))
+* **file-uploads:** scope upload cleanup to the caller and validate its body ([b209b51](https://github.com/ReadySet1/ready-set/commit/b209b5183609ee70ee707d4e6f0a5f891c30375c))
+* keep a distinct stored name and vendor fields when saving a user ([07b8a29](https://github.com/ReadySet1/ready-set/commit/07b8a29d63fb1b00c80c0488626b7ac1f3471669))
+* keep stored names and counties when saving a user ([5cb4a9a](https://github.com/ReadySet1/ready-set/commit/5cb4a9a06c57fb2a64fa2604516597f2ed61f2ec))
+* let admins save user edits again ([16cc21a](https://github.com/ReadySet1/ready-set/commit/16cc21a8154b0bfee7a6619d4f9c083b7bfed5ab))
+* let admins save user edits again ([c0e2cd7](https://github.com/ReadySet1/ready-set/commit/c0e2cd709545b8c99e261162fb7da3b5b70ba06e))
+* offer only the user types the signed-in role can create ([ec23d25](https://github.com/ReadySet1/ready-set/commit/ec23d25776a09525d4e9aaced94abc91fff0c904))
+* offer only the user types the signed-in role can create ([ba30c98](https://github.com/ReadySet1/ready-set/commit/ba30c9876c77ffa982c9706fa69e6349afa0cd58))
+* refuse removed callers and stale role writes in change-role ([848cbe7](https://github.com/ReadySet1/ready-set/commit/848cbe78068b3d6194ae73e2a9ba844a2458cca0))
+* role dropdown follows the shared role rules ([3ad3aaa](https://github.com/ReadySet1/ready-set/commit/3ad3aaa245cd32d4915f96d901dc23ef2dae50f3))
+* role dropdown follows the shared role rules ([29250f5](https://github.com/ReadySet1/ready-set/commit/29250f55378a77fa8c79bb058a33c6a51661e66a))
+* tighten access rules on upload routes and the order status relay ([50d1551](https://github.com/ReadySet1/ready-set/commit/50d15514cdddc1c546aa76e4ac85b7a15dcd2ec2))
+* **upload-errors:** require a signed-in caller and record server errors in-process ([d20e810](https://github.com/ReadySet1/ready-set/commit/d20e810f955be0097aee23ce745386537e64012c))
+
 ## [2.16.1](https://github.com/ReadySet1/ready-set/compare/v2.16.0...v2.16.1) (2026-12-22)
 
 
