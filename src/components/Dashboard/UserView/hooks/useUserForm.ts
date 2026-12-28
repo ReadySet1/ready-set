@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useForm, UseFormReturn } from "react-hook-form";
+import { useForm, UseFormReturn, FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import toast from "react-hot-toast";
@@ -8,7 +8,7 @@ import { createClient } from "@/utils/supabase/client";
 import { useUser } from "@/contexts/UserContext";
 
 // Validation schema for user form
-const userFormSchema = z.object({
+export const userFormSchema = z.object({
   id: z.string(),
   displayName: z.string(),
   name: z.string().nullable().optional(),
@@ -45,6 +45,7 @@ type ExtendedUseFormReturn = UseFormReturn<UserFormValues> & {
   watchedValues: UserFormValues;
   hasUnsavedChanges: boolean;
   onSubmit: (data: UserFormValues) => Promise<void>;
+  onInvalid: (errors: FieldErrors<UserFormValues>) => void;
 };
 
 export const useUserForm = (
@@ -159,18 +160,26 @@ export const useUserForm = (
                         return countiesServed.join(",");
           } else if (type === 'client' && counties && Array.isArray(counties)) {
                         return counties.join(",");
+          } else if (type === 'vendor' || type === 'client') {
+            return null;
           }
-                    return null;
+          // Other user types have no counties: leave the field out so the
+          // stored value is not touched.
+          return undefined;
         })(),
         
         // timeNeeded field in Prisma is String?
         timeNeeded: timeNeeded && Array.isArray(timeNeeded) ? timeNeeded.join(",") : null,
         
         // cateringBrokerage field in Prisma is String?
-        cateringBrokerage: type === 'vendor' && cateringBrokerage && Array.isArray(cateringBrokerage) ? cateringBrokerage.join(",") : null,
+        cateringBrokerage: type !== 'vendor'
+          ? undefined // not a vendor field: leave the stored value untouched
+          : cateringBrokerage && Array.isArray(cateringBrokerage) ? cateringBrokerage.join(",") : null,
         
         // provisions field - API maps this to 'provide' column in Prisma
-        provisions: type === 'vendor' && provisions && Array.isArray(provisions) ? provisions.join(",") : null,
+        provisions: type !== 'vendor'
+          ? undefined // not a vendor field: leave the stored value untouched
+          : provisions && Array.isArray(provisions) ? provisions.join(",") : null,
         
         // headCount is handled by baseSubmitData as it's number | null
         // frequency is handled by baseSubmitData as it's string | null
@@ -188,9 +197,17 @@ export const useUserForm = (
         submitData.name = displayName;
         submitData.contact_name = data.contact_name || null;
       } else if (type === "vendor" || type === "client") {
-        // For vendors and clients, update both fields to ensure consistency
-        submitData.name = displayName;        // Users list displays this field
-        submitData.contact_name = displayName; // Form expects this field
+        // The form edits the contact name. Mirror it into 'name' (shown in
+        // the users list) only when the two were in step to begin with, so a
+        // distinct stored name, such as a business name, is not replaced.
+        const loadedDisplayName = data.contact_name || data.name || "";
+        const namesInStep = !data.name || data.name === loadedDisplayName;
+        submitData.contact_name = displayName;
+        if (namesInStep) {
+          submitData.name = displayName;
+        } else {
+          delete submitData.name;
+        }
       } else {
         console.warn(`Unexpected user type ${type} in form submission`);
         submitData.name = displayName;
@@ -198,6 +215,13 @@ export const useUserForm = (
       }
       
             
+      // Never overwrite a stored name with a blank one: leave both name
+      // fields out and the API keeps what it has.
+      if (!displayName || displayName.trim() === "") {
+        delete submitData.name;
+        delete submitData.contact_name;
+      }
+
       // Get the current auth token
       let authToken = session?.access_token;
       
@@ -271,6 +295,18 @@ export const useUserForm = (
     }
   };
 
+  // Validation failed before anything was sent: say which fields, so Save
+  // never looks like it did nothing.
+  const onInvalid = (errors: FieldErrors<UserFormValues>) => {
+    const fields = Object.keys(errors);
+    console.error("User form validation failed:", errors);
+    toast.error(
+      fields.length > 0
+        ? `Could not save. Check these fields: ${fields.join(", ")}.`
+        : "Could not save. Check the form and try again."
+    );
+  };
+
   // Watch form values
   const watchedValues = methods.watch();
   const hasUnsavedChanges = methods.formState.isDirty;
@@ -280,6 +316,7 @@ export const useUserForm = (
     ...methods,
     watchedValues,
     hasUnsavedChanges,
-    onSubmit
+    onSubmit,
+    onInvalid
   };
 };

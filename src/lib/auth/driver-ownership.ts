@@ -213,3 +213,29 @@ export async function userOwnsDriver(
 
   return rows.length > 0;
 }
+
+/**
+ * True when an order (catering or on-demand) is dispatched to the
+ * authenticated user as its driver. `dispatches.driver_id` references
+ * `profiles.id`, which is the auth user id — not a `drivers` row id.
+ * Soft-deleted orders never match.
+ */
+export async function userIsDispatchedDriverForOrder(
+  authUserId: string,
+  orderId: string
+): Promise<boolean> {
+  if (!authUserId || !orderId) return false;
+
+  const dispatch = await prisma.dispatch.findFirst({
+    where: {
+      driverId: authUserId,
+      OR: [
+        { cateringRequestId: orderId, cateringRequest: { deletedAt: null } },
+        { onDemandId: orderId, onDemand: { deletedAt: null } },
+      ],
+    },
+    select: { id: true },
+  });
+
+  return dispatch !== null;
+}

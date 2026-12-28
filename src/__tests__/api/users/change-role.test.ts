@@ -98,7 +98,7 @@ describe('/api/users/[userId]/change-role POST API', () => {
   });
 
   describe('🛡️ Authorization Tests', () => {
-    it('should return 403 for non-SUPER_ADMIN users', async () => {
+    it('should return 403 when an admin changes the role of another admin', async () => {
       mockSupabaseClient.auth.getUser.mockResolvedValue({
         data: {
           user: {
@@ -110,7 +110,7 @@ describe('/api/users/[userId]/change-role POST API', () => {
       });
 
       (prisma.profile.findUnique as jest.Mock).mockResolvedValue({
-        type: UserType.ADMIN, // Not SUPER_ADMIN
+        type: UserType.ADMIN, // actor and target are both admins
       });
 
       const request = createPostRequest(
@@ -123,7 +123,7 @@ describe('/api/users/[userId]/change-role POST API', () => {
       const data = await response.json();
 
       expect(response.status).toBe(403);
-      expect(data.error).toBe('Forbidden: Only Super Admins can change user roles.');
+      expect(data.error).toBe('Forbidden: You cannot change the role of this user.');
     });
 
     it('should allow SUPER_ADMIN to change roles', async () => {
@@ -189,7 +189,7 @@ describe('/api/users/[userId]/change-role POST API', () => {
       const data = await response.json();
 
       expect(response.status).toBe(403);
-      expect(data.error).toBe('Forbidden: Only Super Admins can change user roles.');
+      expect(data.error).toBe('Forbidden: You cannot change the role of this user.');
     });
 
     it('should prevent VENDOR from changing roles', async () => {
@@ -217,7 +217,7 @@ describe('/api/users/[userId]/change-role POST API', () => {
       const data = await response.json();
 
       expect(response.status).toBe(403);
-      expect(data.error).toBe('Forbidden: Only Super Admins can change user roles.');
+      expect(data.error).toBe('Forbidden: You cannot change the role of this user.');
     });
 
     it('should prevent DRIVER from changing roles', async () => {
@@ -245,7 +245,7 @@ describe('/api/users/[userId]/change-role POST API', () => {
       const data = await response.json();
 
       expect(response.status).toBe(403);
-      expect(data.error).toBe('Forbidden: Only Super Admins can change user roles.');
+      expect(data.error).toBe('Forbidden: You cannot change the role of this user.');
     });
   });
 
@@ -441,7 +441,7 @@ describe('/api/users/[userId]/change-role POST API', () => {
 
       expect(response.status).toBe(200);
       expect(mockTxClient.profile.update).toHaveBeenCalledWith({
-        where: { id: 'target-user-id' },
+        where: expect.objectContaining({ id: 'target-user-id', deletedAt: null }),
         data: { type: 'ADMIN' }, // Should be uppercase
         select: {
           id: true,
@@ -490,7 +490,7 @@ describe('/api/users/[userId]/change-role POST API', () => {
 
       expect(response.status).toBe(200);
       expect(mockTxClient.profile.update).toHaveBeenCalledWith({
-        where: { id: 'target-user-id' },
+        where: expect.objectContaining({ id: 'target-user-id', deletedAt: null }),
         data: { type: 'VENDOR' },
         select: {
           id: true,
@@ -699,7 +699,7 @@ describe('/api/users/[userId]/change-role POST API', () => {
       expect(data.error).toBe('Internal server error');
     });
 
-    it('should handle Prisma P2025 error (record not found)', async () => {
+    it('should answer 409 when the record no longer matches during the write (Prisma P2025)', async () => {
       mockSupabaseClient.auth.getUser.mockResolvedValue({
         data: {
           user: {
@@ -728,8 +728,8 @@ describe('/api/users/[userId]/change-role POST API', () => {
       const response = await POST(request, { params });
       const data = await response.json();
 
-      expect(response.status).toBe(500);
-      expect(data.error).toBe('Internal server error');
+      expect(response.status).toBe(409);
+      expect(data.error).toMatch(/changed while the role was being updated/);
     });
 
     it('should handle profile lookup errors', async () => {

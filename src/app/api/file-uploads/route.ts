@@ -13,6 +13,7 @@ import {
   DEFAULT_RETRY_CONFIG,
   DEFAULT_VALIDATION_CONFIG
 } from "@/lib/upload-error-handler";
+import { reportUploadError } from "@/lib/upload-error-recorder";
 import { UploadSecurityManager } from "@/lib/upload-security";
 import { UploadErrorType, ErrorResponse } from "@/types/upload";
 import type { Database } from '@/types/supabase';
@@ -20,7 +21,14 @@ import { logApiError, logDatabaseError, logAuthError } from '@/lib/error-logging
 import { buildErrorResponse } from '@/lib/error-response-builder';
 import { RETRY_CONFIG } from '@/config/upload-config';
 import { withAuth } from '@/lib/auth-middleware';
-import { resolveOwnedApplicationUploads } from '@/lib/job-application-uploads';
+import { resolveOwnedApplicationUploads, sessionUploadPrefix } from '@/lib/job-application-uploads';
+import { getUserRole } from '@/lib/auth';
+import {
+  callerMayAttachTo,
+  isValidEntityId,
+  isValidEntityType,
+  resolveUploadBucket,
+} from '@/lib/file-uploads/upload-target';
 import type { FileUpload } from '@prisma/client';
 
 // Type definitions for application_sessions
@@ -54,10 +62,20 @@ export async function POST(request: NextRequest) {
   // Store session info for later use
   let validatedSession: { id: string; session_token: string } | null = null;
 
+  // Job-application uploads are authenticated by an application-session token
+  // instead of a signed-in user. Such a request writes job-application files
+  // only: the folder, bucket and record links below come from the session,
+  // never from the entity type, entity id or bucket named in the form.
+  const isApplicationUpload =
+    entityType === "job_application" || category.startsWith("job-applications");
+  if (isApplicationUpload) {
+    entityType = "job_application";
+  }
+
   try {
     // ===== SESSION VALIDATION (Security Enhancement) =====
     // Validate upload session token for job applications
-    if (entityType === "job_application" || category.startsWith("job-applications")) {
+    if (isApplicationUpload) {
       const sessionToken = request.headers.get('x-upload-token');
 
       if (!sessionToken) {
@@ -160,7 +178,7 @@ export async function POST(request: NextRequest) {
       );
 
       UploadErrorHandler.logError(rateLimitError, { fileName: file.name, entityId, entityType });
-      await UploadErrorHandler.reportError(rateLimitError);
+      reportUploadError(rateLimitError);
 
       return NextResponse.json(
         {
@@ -178,7 +196,7 @@ export async function POST(request: NextRequest) {
     const validationError = FileValidator.validateFile(file, DEFAULT_VALIDATION_CONFIG);
     if (validationError) {
       UploadErrorHandler.logError(validationError, { fileName: file.name, entityId, entityType });
-      await UploadErrorHandler.reportError(validationError);
+      reportUploadError(validationError);
 
       return NextResponse.json(
         {
@@ -200,7 +218,7 @@ export async function POST(request: NextRequest) {
         entityType,
         scanResults: securityCheck.scanResults
       });
-      await UploadErrorHandler.reportError(securityCheck.error!);
+      reportUploadError(securityCheck.error!);
 
       return NextResponse.json(
         {
@@ -215,30 +233,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Ensure job-applications/temp paths are properly handled
-    let uploadPath = "temp";
-    
-    // Special handling for job application categories with the new path structure
-    if (category.startsWith("job-applications/temp/")) {
-      uploadPath = category; // Use the full path as provided 
-          } else if (category) {
-      // For other categories, make a simple prefix/category hierarchy
-      uploadPath = `${category}`;
-    }
-    
-        
-    const bucketName = (formData.get("bucketName") as string);
-    
     // Normalize category if provided
     const normalizedCategory = category.toLowerCase();
     
     // Correct entityType based on category if needed
     // This helps ensure consistent entity types
-    if (normalizedCategory === "catering-order") {
-      entityType = "catering";
-          } else if (normalizedCategory === "on-demand") {
-      entityType = "on_demand";
-          }
+    if (!isApplicationUpload) {
+      if (normalizedCategory === "catering-order") {
+        entityType = "catering";
+      } else if (normalizedCategory === "on-demand") {
+        entityType = "on_demand";
+      }
+    }
     
     
     // Basic validation
@@ -269,7 +275,7 @@ export async function POST(request: NextRequest) {
     const supabase = await createClient();
 
     // For non-job-application uploads, verify user is authenticated
-    if (entityType !== "job_application" && !category.startsWith("job-applications")) {
+    if (!isApplicationUpload) {
       const { data: { user }, error: authError } = await supabase.auth.getUser();
 
       if (authError || !user) {
@@ -295,8 +301,46 @@ export async function POST(request: NextRequest) {
           { status: 401 }
         );
       }
+
+      // Entity type and id become part of the storage path.
+      if (!isValidEntityType(entityType) || !isValidEntityId(entityId)) {
+        return NextResponse.json(
+          buildErrorResponse('Invalid entity type or entity ID', 'INVALID_ENTITY', { retryable: false }),
+          { status: 400 }
+        );
+      }
+
+      // Non-staff users attach files only to their own profile or to an
+      // order that belongs to them. Staff may attach files to any entity.
+      const callerRole = await getUserRole(user.id);
+      const callerIsStaff = STAFF_ROLES.includes(callerRole?.toUpperCase() ?? '');
+      if (
+        !callerIsStaff &&
+        !(await callerMayAttachTo({ entityType, category, entityId, callerId: user.id }))
+      ) {
+        return NextResponse.json(
+          buildErrorResponse(
+            'You do not have permission to attach files to this record',
+            'FORBIDDEN',
+            { retryable: false }
+          ),
+          { status: 403 }
+        );
+      }
     }
-    // Note: Job application uploads are already validated via session token above (line 126-197)
+    // Note: Job application uploads are already validated via session token above
+
+    // The bucket comes from the server-side allowlist. Job-application
+    // uploads always use the default bucket.
+    const resolvedBucket = isApplicationUpload
+      ? STORAGE_BUCKETS.DEFAULT
+      : resolveUploadBucket(formData.get("bucketName") as string | null);
+    if (!resolvedBucket) {
+      return NextResponse.json(
+        buildErrorResponse('Invalid storage bucket', 'INVALID_BUCKET', { retryable: false }),
+        { status: 400 }
+      );
+    }
 
     // Now that authentication is verified, safely create admin client
     // This client bypasses RLS ONLY for storage operations (upload, createSignedUrl)
@@ -349,13 +393,17 @@ export async function POST(request: NextRequest) {
 
     // Create a structured path based on entityType
     let filePath;
-    let storageBucket = (bucketName || STORAGE_BUCKETS.DEFAULT) as string;
+    let storageBucket: string = resolvedBucket;
     
     // Convert entityType to a consistent format
     const normalizedEntityType = entityType.toLowerCase();
         
     // Determine which bucket and path to use based on entity type
-    if (normalizedEntityType === "catering") {
+    if (validatedSession) {
+      // Job-application uploads live in the folder of the session that made them.
+      filePath = `${sessionUploadPrefix(validatedSession.id)}${fileName}`;
+    }
+    else if (normalizedEntityType === "catering") {
       // Consistent path for catering orders
       filePath = `orders/catering/${finalEntityId}/${fileName}`;
           } 
@@ -363,43 +411,6 @@ export async function POST(request: NextRequest) {
       // Consistent path for on-demand orders  
       filePath = `orders/on-demand/${finalEntityId}/${fileName}`;
           }
-    else if (normalizedEntityType === "job_application") {
-      // For job application type, prioritize validated session
-      if (validatedSession) {
-        // Use session ID for secure, tracked uploads
-        filePath = `job-applications/temp/${validatedSession.id}/${fileName}`;
-      } else if (finalEntityId.startsWith('temp_') || finalEntityId.startsWith('temp-')) {
-        // Skip UUID validation for temp job application IDs (legacy)
-                filePath = `job-applications/temp/${finalEntityId}/${fileName}`;
-      } else {
-        // Only try to validate as UUID for non-temp IDs
-        try {
-          const jobApp = await prisma.jobApplication.findFirst({
-            where: { id: finalEntityId, deletedAt: null }
-          });
-
-          if (jobApp) {
-                        filePath = `job-applications/${jobApp.id}/${fileName}`;
-          } else {
-            // Check if we have a specific upload path from the category
-            if (uploadPath && uploadPath.startsWith("job-applications/temp/")) {
-                            filePath = `${uploadPath}/${finalEntityId}/${fileName}`;
-            }
-            // If category suggests this is a catering order but tagged as job application
-            else if (normalizedCategory === "catering-order") {
-                            filePath = `orders/catering/${finalEntityId}/${fileName}`;
-            } else if (normalizedCategory === "on-demand") {
-                            filePath = `orders/on-demand/${finalEntityId}/${fileName}`;
-            } else {
-                            filePath = `job-applications/temp/${finalEntityId}/${fileName}`;
-            }
-          }
-        } catch (error) {
-          logDatabaseError(error, 'checkJobApplication', { entityId: finalEntityId });
-          filePath = `job-applications/temp/${finalEntityId}/${fileName}`;
-        }
-      }
-    }
     else if (normalizedEntityType === "user") {
       // Consistent path for user files
       filePath = `users/${finalEntityId}/${fileName}`;
@@ -407,11 +418,6 @@ export async function POST(request: NextRequest) {
     // Default handling for other types
     else {
       filePath = `${normalizedEntityType || 'general'}/${finalEntityId}/${fileName}`;
-    }
-
-    // If bucketName was explicitly provided in the request, use that
-    if (bucketName) {
-      storageBucket = bucketName;
     }
 
 
@@ -575,7 +581,7 @@ export async function POST(request: NextRequest) {
         entityType,
         originalStorageError: storageError.message
       });
-      await UploadErrorHandler.reportError(uploadError);
+      reportUploadError(uploadError);
 
       // Build response with conditional details using typed interface
       return NextResponse.json(
@@ -720,8 +726,16 @@ export async function POST(request: NextRequest) {
     // This ensures files are associated with the correct records
         
     try {
+      if (validatedSession) {
+        // Job-application uploads stay temporary and unlinked; the application
+        // submit links them by session folder.
+        dbData.isTemporary = true;
+        if (!normalizedCategory.startsWith("job-applications")) {
+          dbData.category = "job-applications";
+        }
+      }
       // First, prioritize category for determining the correct foreign key
-      if (normalizedCategory === "catering-order" || normalizedCategory === "catering" || entityType === "catering") {
+      else if (normalizedCategory === "catering-order" || normalizedCategory === "catering" || entityType === "catering") {
                 
         // Only set cateringRequestId if it's NOT a temporary ID
         if (finalEntityId && !finalEntityId.startsWith('temp-') && !finalEntityId.startsWith('temp_')) {
@@ -765,33 +779,6 @@ export async function POST(request: NextRequest) {
           dbData.onDemandId = null;
           // Store in category for retrieval
           dbData.category = `on-demand`;
-        }
-      } else if (entityType === "job_application") {
-        // Only set jobApplicationId if it's really a job application (verified earlier)
-        // Skip UUID validation completely for temp_ format IDs
-        if (finalEntityId && !finalEntityId.startsWith('temp-') && !finalEntityId.startsWith('temp_')) {
-          try {
-            const jobApp = await prisma.jobApplication.findFirst({
-              where: { id: finalEntityId, deletedAt: null }
-            });
-
-            if (jobApp) {
-                            dbData.jobApplicationId = finalEntityId;
-              dbData.isTemporary = false;
-            } else {
-                            dbData.jobApplicationId = null;
-              dbData.isTemporary = true;
-              // Keep the original category rather than modifying it
-            }
-          } catch (error) {
-                        dbData.jobApplicationId = null;
-            dbData.isTemporary = true;
-          }
-        } else if (finalEntityId) {
-          // For temp IDs, don't try to look up in database at all
-                    dbData.jobApplicationId = null;
-          dbData.isTemporary = true;
-          // Keep the original category rather than modifying it
         }
       } else if (entityType === "user") {
         // For user files, we need to set the userId field
@@ -876,7 +863,7 @@ export async function POST(request: NextRequest) {
         entityType,
         dbData
       });
-      await UploadErrorHandler.reportError(dbError);
+      reportUploadError(dbError);
 
       return NextResponse.json(
         {
@@ -1002,7 +989,7 @@ export async function POST(request: NextRequest) {
       originalError: error?.message,
       originalStack: error?.stack
     });
-    await UploadErrorHandler.reportError(uploadError);
+    reportUploadError(uploadError);
 
     // Build response with conditional diagnostics using typed interface
     return NextResponse.json(

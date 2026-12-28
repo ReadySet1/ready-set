@@ -51,6 +51,7 @@ jest.mock('@/lib/upload-error-handler', () => ({
   },
 }));
 jest.mock('@/lib/upload-security');
+jest.mock('@/lib/upload-error-recorder', () => ({ reportUploadError: jest.fn() }));
 jest.mock('@/utils/file-service', () => ({
   STORAGE_BUCKETS: { DEFAULT: 'default-bucket' },
   initializeStorageBuckets: jest.fn(),
@@ -228,11 +229,11 @@ describe('/api/file-uploads API', () => {
           type: 'application/pdf',
         });
 
-        // Create form data - use 'document' type to go through regular user auth path
+        // Create form data - the caller's own profile goes through the regular user auth path
         const formData = new FormData();
         formData.append('file', mockFile);
-        formData.append('entityId', 'entity-123');
-        formData.append('entityType', 'document'); // Not job_application, uses user auth
+        formData.append('entityId', 'user-123');
+        formData.append('entityType', 'user'); // Not job_application: signed-in user, own profile
 
         const request = createPostRequestWithFormData(
           'http://localhost:3000/api/file-uploads',
@@ -272,8 +273,8 @@ describe('/api/file-uploads API', () => {
 
         const formData = new FormData();
         formData.append('file', mockFile);
-        formData.append('entityId', 'entity-123');
-        formData.append('entityType', 'document'); // Not job_application, so uses user auth
+        formData.append('entityId', 'user-123');
+        formData.append('entityType', 'user'); // Not job_application: signed-in user, own profile
 
         const request = createPostRequestWithFormData(
           'http://localhost:3000/api/file-uploads',
@@ -312,8 +313,8 @@ describe('/api/file-uploads API', () => {
 
         const formData = new FormData();
         formData.append('file', mockFile);
-        formData.append('entityId', 'entity-123');
-        formData.append('entityType', 'document'); // Not job_application
+        formData.append('entityId', 'user-123');
+        formData.append('entityType', 'user'); // Not job_application: signed-in user, own profile
 
         const request = createPostRequestWithFormData(
           'http://localhost:3000/api/file-uploads',
@@ -347,8 +348,8 @@ describe('/api/file-uploads API', () => {
 
         const formData = new FormData();
         formData.append('file', mockFile);
-        formData.append('entityId', 'entity-123');
-        formData.append('entityType', 'document'); // Not job_application
+        formData.append('entityId', 'user-123');
+        formData.append('entityType', 'user'); // Not job_application: signed-in user, own profile
 
         const request = createPostRequestWithFormData(
           'http://localhost:3000/api/file-uploads',
@@ -383,8 +384,8 @@ describe('/api/file-uploads API', () => {
 
         const formData = new FormData();
         formData.append('file', mockFile);
-        formData.append('entityId', 'entity-123');
-        formData.append('entityType', 'document'); // Not job_application
+        formData.append('entityId', 'user-123');
+        formData.append('entityType', 'user'); // Not job_application: signed-in user, own profile
 
         const request = createPostRequestWithFormData(
           'http://localhost:3000/api/file-uploads',
@@ -423,8 +424,8 @@ describe('/api/file-uploads API', () => {
 
         const formData = new FormData();
         formData.append('file', mockFile);
-        formData.append('entityId', 'entity-123');
-        formData.append('entityType', 'document'); // Not job_application
+        formData.append('entityId', 'user-123');
+        formData.append('entityType', 'user'); // Not job_application: signed-in user, own profile
 
         const request = createPostRequestWithFormData(
           'http://localhost:3000/api/file-uploads',
@@ -544,8 +545,8 @@ describe('/api/file-uploads API', () => {
 
         const formData = new FormData();
         formData.append('file', mockFile);
-        formData.append('entityId', 'entity-123');
-        formData.append('entityType', 'document'); // Not job_application
+        formData.append('entityId', 'user-123');
+        formData.append('entityType', 'user'); // Not job_application: signed-in user, own profile
 
         const request = createPostRequestWithFormData(
           'http://localhost:3000/api/file-uploads',

@@ -4,7 +4,7 @@ import NewUserClient from './NewUserClient';
 
 export const metadata: Metadata = {
   title: 'New User | Admin Dashboard',
-  description: 'Create a new driver or helpdesk user account.',
+  description: 'Create a new user account.',
 };
 
 const NewUserPage = () => {

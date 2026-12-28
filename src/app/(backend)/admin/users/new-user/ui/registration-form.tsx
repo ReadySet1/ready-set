@@ -25,8 +25,12 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AlertCircle } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
-
-type UserType = "driver" | "helpdesk";
+import { useUser } from "@/contexts/UserContext";
+import {
+  describeUserTypes,
+  grantableUserTypes,
+  type UserType,
+} from "./user-type-options";
 
 interface FormData {
   name: string;
@@ -47,6 +51,13 @@ const DriverHelpdeskRegistrationForm: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(false);
   const [generalError, setGeneralError] = useState<string | null>(null);
   const router = useRouter();
+  const { userRole, isLoading: isRoleLoading } = useUser();
+  // Offer only the account types the signed-in user may create; the API
+  // rejects the rest. Nothing is offered until the role is known.
+  const userTypeOptions = grantableUserTypes(userRole);
+  const description = describeUserTypes(userTypeOptions);
+  const canCreateAccounts = userTypeOptions.length > 0;
+  const roleUnresolved = !isRoleLoading && !canCreateAccounts;
   const [formData, setFormData] = useState<FormData>({
     name: "",
     email: "",
@@ -162,9 +173,7 @@ const DriverHelpdeskRegistrationForm: React.FC = () => {
     <Card className="w-full">
       <CardHeader>
         <CardTitle>Create New User Account</CardTitle>
-        <CardDescription>
-          Register a new driver or helpdesk staff member
-        </CardDescription>
+        <CardDescription>{description}</CardDescription>
       </CardHeader>
       
       <CardContent>
@@ -176,6 +185,17 @@ const DriverHelpdeskRegistrationForm: React.FC = () => {
           </Alert>
         )}
         
+        {roleUnresolved && (
+          <Alert variant="destructive" className="mb-6">
+            <AlertCircle className="h-4 w-4" />
+            <AlertTitle>Account types unavailable</AlertTitle>
+            <AlertDescription>
+              We could not confirm which account types you can create. Reload
+              the page and try again.
+            </AlertDescription>
+          </Alert>
+        )}
+
         <form onSubmit={onSubmit} className="space-y-6">
           {/* User Information Section */}
           <div className="space-y-4 p-4 border rounded-md bg-slate-50/50">
@@ -196,13 +216,20 @@ const DriverHelpdeskRegistrationForm: React.FC = () => {
               
               <div className="space-y-2">
                 <Label htmlFor="userType">User Type</Label>
-                <Select onValueChange={handleSelectChange} required>
+                <Select
+                  onValueChange={handleSelectChange}
+                  disabled={!canCreateAccounts}
+                  required
+                >
                   <SelectTrigger id="userType">
                     <SelectValue placeholder="Select user type" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="driver">Driver</SelectItem>
-                    <SelectItem value="helpdesk">Helpdesk</SelectItem>
+                    {userTypeOptions.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -352,7 +379,11 @@ const DriverHelpdeskRegistrationForm: React.FC = () => {
             </div>
           </div>
           
-          <Button type="submit" className="w-full" disabled={loading}>
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={loading || !canCreateAccounts}
+          >
             {loading ? "Creating Account..." : "Create Account"}
           </Button>
         </form>

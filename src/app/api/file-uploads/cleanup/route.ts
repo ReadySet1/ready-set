@@ -1,30 +1,60 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/utils/supabase/server";
 import { prisma } from "@/utils/prismaDB";
+import { withAuth } from "@/lib/auth-middleware";
+import { z } from "zod";
+
+const STAFF_ROLES = ["ADMIN", "SUPER_ADMIN", "HELPDESK"];
+
+// Every field is a plain string (or a list of strings), so no value from the
+// body can reach a query as anything but a literal.
+const cleanupBodySchema = z
+  .object({
+    fileKeys: z.array(z.string().min(1).max(200)).max(100).optional(),
+    entityId: z.string().max(200).optional(),
+    entityType: z.string().max(100).optional(),
+    userId: z.string().min(1).max(100).optional(),
+  })
+  .refine((body) => Boolean(body.fileKeys) || Boolean(body.entityId), {
+    message: "File keys or entity ID is required",
+  });
 
 export async function POST(request: NextRequest) {
   try {
-    const { fileKeys, entityId, entityType, userId } = await request.json();
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+    }
 
-    
-    if (!fileKeys && !entityId) {
+    const parsed = cleanupBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: "File keys or entity ID is required" },
+        { error: parsed.error.issues[0]?.message ?? "Invalid request body" },
         { status: 400 },
       );
     }
+    const { fileKeys, entityId, entityType, userId: requestedUserId } = parsed.data;
 
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json(
-        { error: "Unauthorized: No active session" },
-        { status: 401 },
+    // Middleware does not run for /api/*.
+    const auth = await withAuth(request, { requireAuth: true });
+    if (!auth.success || !auth.context.user) {
+      return (
+        auth.response ??
+        NextResponse.json({ error: "Unauthorized: No active session" }, { status: 401 })
       );
     }
+    const caller = auth.context.user;
+    const callerIsStaff = STAFF_ROLES.includes(caller.type?.toUpperCase());
+
+    // Non-staff callers act on their own uploads only; staff may name another user.
+    if (requestedUserId && requestedUserId !== caller.id && !callerIsStaff) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    const targetUserId = callerIsStaff ? requestedUserId ?? caller.id : caller.id;
+
+    const supabase = await createClient();
 
     // Check if this entityId is associated with an actual order already
     if (entityId) {
@@ -89,7 +119,7 @@ export async function POST(request: NextRequest) {
           id: {
             in: fileKeys,
           },
-          userId: userId || user.id,
+          userId: targetUserId,
           cateringRequestId: null,
           onDemandId: null,
         },
@@ -140,7 +170,7 @@ export async function POST(request: NextRequest) {
           id: {
             in: safeToDeleteIds,
           },
-          userId: userId || user.id, // Security check - only delete own files
+          userId: targetUserId,
         },
       });
 
@@ -155,7 +185,7 @@ export async function POST(request: NextRequest) {
     if (entityId) {
       // Build the where clause
       let whereClause: any = {
-        userId: userId || user.id,
+        userId: targetUserId,
         cateringRequestId: null,
         onDemandId: null
       };
@@ -231,7 +261,7 @@ export async function POST(request: NextRequest) {
           id: {
             in: fileRecords.map((f: any) => f.id)
           },
-          userId: userId || user.id,
+          userId: targetUserId,
           cateringRequestId: null,
           onDemandId: null
         }

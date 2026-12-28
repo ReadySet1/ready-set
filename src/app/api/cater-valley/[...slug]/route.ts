@@ -18,7 +18,6 @@ const AVAILABLE_ENDPOINTS = [
   'POST /api/cater-valley/orders/draft',
   'POST /api/cater-valley/orders/update',
   'POST /api/cater-valley/orders/confirm',
-  'POST /api/cater-valley/update-order-status',
 ];
 
 const NOT_FOUND_MESSAGE = 'Endpoint not found.';

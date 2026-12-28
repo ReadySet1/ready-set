@@ -7,6 +7,20 @@ import { useUser } from "@/contexts/UserContext";
 import { useUploadFile } from "@/hooks/use-upload-file"; // Keep this import
 import { User, UserFormValues } from "../types";
 import { UseFormSetValue } from "react-hook-form"; // Import UseFormSetValue
+import { parseProfileCounties } from "@/lib/profile-counties";
+
+const FORM_STATUSES = ["active", "pending", "deleted"] as const;
+
+// The API returns the stored status in uppercase (ACTIVE); the form works in
+// lowercase. Anything missing or unknown is shown as pending.
+const toFormStatus = (
+  status: unknown
+): NonNullable<UserFormValues["status"]> => {
+  const lower = typeof status === "string" ? status.toLowerCase() : "";
+  return (
+    FORM_STATUSES.find((formStatus) => formStatus === lower) ?? "pending"
+  );
+};
 
 // Helper function to get the correct display name based on user type
 const getDisplayNameByUserType = (
@@ -21,9 +35,10 @@ const getDisplayNameByUserType = (
     return name || "";
   }
   
-  // For vendors and clients use 'contactName' field
+  // For vendors and clients use 'contactName'. Accounts created through
+  // public sign-up only have 'name', so fall back to it.
   if (type === "vendor" || type === "client") {
-    return contactName || "";
+    return contactName || name || "";
   }
   
   // Fallback: try contactName first, then name
@@ -107,8 +122,8 @@ export const useUserData = (
 
         // Counties - Use the array provided by the API (already split)
         countiesServed: Array.isArray(data.countiesServed) ? data.countiesServed : [],
-        // Keep original string if needed elsewhere, ensure it's a string or fallback
-        counties: typeof data.counties === 'string' ? data.counties : "",
+        // Stored as a comma-separated string; the form edits it as an array
+        counties: parseProfileCounties(data.counties),
 
         // Time Needed - Parse array or comma-separated string from API
         timeNeeded: Array.isArray(data.timeNeeded)
@@ -132,7 +147,7 @@ export const useUserData = (
               : []),
         frequency: data.frequency || null,
         headCount: data.headCount ?? null,
-        status: data.status || "pending",
+        status: toFormStatus(data.status),
         name: data.name,
         contact_name: data.contact_name,
         sideNotes: data.sideNotes
@@ -196,12 +211,12 @@ export const useUserData = (
     }
   };
 
-  const handleRoleChange = async (newRoleValue: string) => {
+  const handleRoleChange = async (newRoleValue: string): Promise<boolean> => {
     // Ensure newRoleValue is a valid role type before proceeding
     const newRole = newRoleValue as UserFormValues["type"];
     if (!newRole) {
       toast.error("Invalid role selected.");
-      return;
+      return false;
     }
 
     try {
@@ -227,11 +242,13 @@ export const useUserData = (
       await response.json();
       await fetchUser(); // Make sure to await this
       toast.success("User role updated successfully!");
+      return true;
     } catch (error) {
       console.error("Failed to update user role:", error);
       toast.error(
         `Failed to update role: ${error instanceof Error ? error.message : "Please try again."}`
       );
+      return false;
     } finally {
       setLoading(false);
     }

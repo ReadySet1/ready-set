@@ -60,4 +60,23 @@ describe('removed routes with no remaining callers', () => {
       .map((file) => path.relative(process.cwd(), file));
     expect(callers).toEqual([]);
   });
+
+  // The app sends order statuses to CaterValley through the
+  // sync-cater-valley-order-status server action. This HTTP entry point had
+  // no caller in src/, scripts/ or e2e/.
+  it('POST /api/cater-valley/update-order-status is gone', () => {
+    const route = 'src/app/api/cater-valley/update-order-status/route.ts';
+    expect(existsSync(path.join(process.cwd(), route))).toBe(false);
+  });
+
+  it('no source file mentions /api/cater-valley/update-order-status', () => {
+    const callers = sourceFiles(path.join(process.cwd(), 'src'))
+      .filter((file) =>
+        readFileSync(file, 'utf8').includes(
+          '/api/cater-valley/update-order-status',
+        ),
+      )
+      .map((file) => path.relative(process.cwd(), file));
+    expect(callers).toEqual([]);
+  });
 });
