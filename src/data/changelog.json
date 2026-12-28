@@ -3,6 +3,30 @@
   "subtitle": "Product updates, in plain language",
   "entries": [
     {
+      "version": "2.16.2",
+      "date": "2026-12-28",
+      "title": "Release 2.16.2",
+      "summary": "",
+      "changes": [
+        {
+          "text": "The Role dropdown on a user's page now only offers the roles you are allowed to assign.",
+          "type": "fixed"
+        },
+        {
+          "text": "Saving changes on the admin user page works again, and the page now says which field is invalid.",
+          "type": "fixed"
+        },
+        {
+          "text": "The new user form only shows the account types you are allowed to create.",
+          "type": "fixed"
+        }
+      ],
+      "link": {
+        "label": "Technical details",
+        "url": "https://github.com/ReadySet1/ready-set/releases/tag/v2.16.2"
+      }
+    },
+    {
       "version": "2.16.1",
       "date": "2026-12-22",
       "title": "A fix for being signed out unexpectedly",
