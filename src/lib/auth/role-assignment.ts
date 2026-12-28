@@ -104,3 +104,15 @@ export function evaluateRoleChange(request: RoleChangeRequest): RoleChangeDecisi
 
   return { allowed: true, changed: true, role: requested };
 }
+
+/**
+ * Roles the actor may move an existing account to, in `ROLES` order.
+ * The current role is left out. Empty when the actor may not change this
+ * account's role at all, including their own.
+ */
+export function assignableRoles(request: Omit<RoleChangeRequest, 'requestedRole'>): Role[] {
+  return ROLES.filter((requestedRole) => {
+    const decision = evaluateRoleChange({ ...request, requestedRole });
+    return decision.allowed && decision.changed;
+  });
+}

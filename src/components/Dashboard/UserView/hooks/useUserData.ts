@@ -211,12 +211,12 @@ export const useUserData = (
     }
   };
 
-  const handleRoleChange = async (newRoleValue: string) => {
+  const handleRoleChange = async (newRoleValue: string): Promise<boolean> => {
     // Ensure newRoleValue is a valid role type before proceeding
     const newRole = newRoleValue as UserFormValues["type"];
     if (!newRole) {
       toast.error("Invalid role selected.");
-      return;
+      return false;
     }
 
     try {
@@ -242,11 +242,13 @@ export const useUserData = (
       await response.json();
       await fetchUser(); // Make sure to await this
       toast.success("User role updated successfully!");
+      return true;
     } catch (error) {
       console.error("Failed to update user role:", error);
       toast.error(
         `Failed to update role: ${error instanceof Error ? error.message : "Please try again."}`
       );
+      return false;
     } finally {
       setLoading(false);
     }

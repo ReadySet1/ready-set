@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { UserFormValues } from "../types";
 import { Control } from "react-hook-form";
 import { useUser } from "@/contexts/UserContext";
+import { roleLabel, roleOptionsFor } from "@/components/User/role-options";
 
 interface UserStatusCardProps {
   watchedValues: UserFormValues;
@@ -17,7 +18,7 @@ interface UserStatusCardProps {
   isUpdatingStatus: boolean;
   loading: boolean;
   handleStatusChange: (status: NonNullable<UserFormValues["status"]>) => Promise<void>;
-  handleRoleChange: (role: string) => Promise<void>;
+  handleRoleChange: (role: string) => Promise<boolean>;
 }
 
 export default function UserStatusCard({
@@ -28,7 +29,14 @@ export default function UserStatusCard({
   handleStatusChange,
   handleRoleChange
 }: UserStatusCardProps) {
-  const { userRole } = useUser();
+  const { userRole, user } = useUser();
+  // Only the roles the signed-in user may assign; empty means read-only.
+  const roleOptions = roleOptionsFor({
+    actorId: user?.id,
+    actorRole: userRole,
+    targetId: watchedValues.id,
+    currentRole: watchedValues.type,
+  });
   
   return (
     <Card className="overflow-hidden">
@@ -84,15 +92,24 @@ export default function UserStatusCard({
 
           <div className="space-y-2">
             <Label>Role</Label>
+            {roleOptions.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                {roleLabel(watchedValues.type) || "Unknown"}
+              </p>
+            ) : (
             <Controller
               name="type"
               control={control}
               render={({ field }) => (
                 <Select
                   value={field.value ?? undefined}
-                  onValueChange={(value) => {
+                  onValueChange={async (value) => {
+                    const previous = field.value;
                     field.onChange(value);
-                    handleRoleChange(value);
+                    // A refused change must not stay in the form, or the next Save would send it.
+                    if (!(await handleRoleChange(value))) {
+                      field.onChange(previous);
+                    }
                   }}
                   disabled={loading || isUpdatingStatus}
                 >
@@ -100,20 +117,16 @@ export default function UserStatusCard({
                     <SelectValue placeholder="Select a role" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="vendor">Vendor</SelectItem>
-                    <SelectItem value="client">Client</SelectItem>
-                    <SelectItem value="driver">Driver</SelectItem>
-                    <SelectItem value="helpdesk">Helpdesk</SelectItem>
-                    <SelectItem value="admin">Admin</SelectItem>
-                    {(userRole as string) === "super_admin" && (
-                      <SelectItem value="super_admin">
-                        Super Admin
+                    {roleOptions.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
                       </SelectItem>
-                    )}
+                    ))}
                   </SelectContent>
                 </Select>
               )}
             />
+            )}
           </div>
         </div>
       </CardContent>
