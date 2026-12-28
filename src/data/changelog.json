@@ -5,8 +5,8 @@
     {
       "version": "2.16.2",
       "date": "2026-12-28",
-      "title": "Release 2.16.2",
-      "summary": "",
+      "title": "Fixes for managing user accounts",
+      "summary": "The admin user pages save again and only offer the roles and account types you are allowed to assign.",
       "changes": [
         {
           "text": "The Role dropdown on a user's page now only offers the roles you are allowed to assign.",
