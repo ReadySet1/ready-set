@@ -123,9 +123,14 @@ const getStatusConfig = (status: string) => {
 };
 
 // Modern loading skeleton
-const OrderSkeleton: React.FC = () => (
+const OrderSkeleton: React.FC<{ topPadding?: string }> = ({
+  topPadding = "pt-8",
+}) => (
   <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-slate-50">
-    <div className="container mx-auto px-6 py-8">
+    <div
+      data-testid="order-skeleton"
+      className={`container mx-auto px-6 pb-8 ${topPadding}`}
+    >
       {/* Header Skeleton */}
       <div className="mb-8">
         <Skeleton className="mb-4 h-12 w-80" />
@@ -908,13 +913,26 @@ const SingleOrder: React.FC<SingleOrderProps> = ({
   // Route protection middleware ensures only authorized roles reach these pages.
   const canUserUpdateTimeline = canUpdateDriverStatus;
 
+  // Outside the admin area the site header overlays the top of the page. The
+  // loaded order clears it with pt-16 + mt-20 (9rem); the loading, not-found
+  // and error screens need the same offset or they render under the menu.
+  const stateTopPadding = effectivePermissions.canViewOrderTitle
+    ? "pt-8"
+    : "pt-36";
+
   if (isLoading) {
-    return <OrderSkeleton />;
+    return <OrderSkeleton topPadding={stateTopPadding} />;
   }
 
   if (!order) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-50 via-white to-slate-50">
+      // min-h-[70vh], not min-h-screen: a global Safari rule in index.css turns
+      // min-h-screen into -webkit-fill-available, which collapses to the card
+      // height here and leaves the footer glued to it.
+      <div
+        data-testid="order-state-shell"
+        className={`flex min-h-[70vh] items-center justify-center bg-gradient-to-br from-slate-50 via-white to-slate-50 pb-16 ${stateTopPadding}`}
+      >
         <motion.div
           initial={{ scale: 0.9, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}

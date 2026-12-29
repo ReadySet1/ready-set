@@ -350,6 +350,47 @@ describe("Edit Order button on the admin order detail pages", () => {
       mockParams.mockReturnValue({ order_number: "CAT001" });
     });
 
+    // #827: off the admin area the site header overlays the top of the page, so
+    // the not-found, error and loading screens need the same top offset as the
+    // loaded order (pt-16 + mt-20) and a height that keeps the footer away.
+    it("keeps the Order Not Found card clear of the site header", async () => {
+      mockUserRole = "client";
+      mockOrderApi(() => jsonResponse(404, { message: "Order not found" }));
+      render(<SingleOrder onDeleteSuccess={jest.fn()} showHeader={true} />);
+
+      await screen.findByRole("heading", { name: "Order Not Found" });
+      const shell = screen.getByTestId("order-state-shell");
+      expect(shell).toHaveClass("pt-36", "pb-16", "min-h-[70vh]");
+    });
+
+    it("keeps the load error card clear of the site header", async () => {
+      mockUserRole = "client";
+      mockOrderApi(() => Promise.reject(new TypeError("Failed to fetch")));
+      render(<SingleOrder onDeleteSuccess={jest.fn()} showHeader={true} />);
+
+      await screen.findByRole("heading", { name: "Unable to Load Order" });
+      expect(screen.getByTestId("order-state-shell")).toHaveClass("pt-36");
+    });
+
+    it("keeps the loading skeleton clear of the site header", async () => {
+      mockUserRole = "client";
+      mockOrderApi(() => new Promise(() => {}));
+      render(<SingleOrder onDeleteSuccess={jest.fn()} showHeader={true} />);
+
+      expect(await screen.findByTestId("order-skeleton")).toHaveClass("pt-36");
+    });
+
+    it("adds no header offset to the not-found card for admins", async () => {
+      mockUserRole = "admin";
+      mockOrderApi(() => jsonResponse(404, { message: "Order not found" }));
+      render(<SingleOrder onDeleteSuccess={jest.fn()} showHeader={true} />);
+
+      await screen.findByRole("heading", { name: "Order Not Found" });
+      const shell = screen.getByTestId("order-state-shell");
+      expect(shell).toHaveClass("pt-8");
+      expect(shell).not.toHaveClass("pt-36");
+    });
+
     it("vendor owner sees Edit Order and gets the customer dialog", async () => {
       mockUserRole = "vendor";
       mockUserId = "vendor-owner-id";
