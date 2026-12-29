@@ -96,6 +96,12 @@ ENV NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL \
     NEXT_TELEMETRY_DISABLED=1 \
     CI=true
 
+# Commit of the build, read by next.config.js to name the release in error
+# monitoring. Declared last so a new commit only invalidates the build layer.
+# Optional: without it the release is the package version alone.
+ARG GIT_COMMIT_SHA
+ENV GIT_COMMIT_SHA=$GIT_COMMIT_SHA
+
 # `pnpm build` runs `prisma generate && next build` (both with the 4 GB heap).
 RUN pnpm build
 

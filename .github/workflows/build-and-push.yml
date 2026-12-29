@@ -136,6 +136,7 @@ jobs:
             NEXT_PUBLIC_SANITY_API_VERSION=${{ vars.NEXT_PUBLIC_SANITY_API_VERSION }}
             DATABASE_URL=${{ github.ref == 'refs/heads/main' && secrets.BUILD_DATABASE_URL || secrets.DEV_BUILD_DATABASE_URL }}
             DIRECT_URL=${{ github.ref == 'refs/heads/main' && secrets.BUILD_DIRECT_URL || secrets.DEV_BUILD_DIRECT_URL }}
+            GIT_COMMIT_SHA=${{ github.sha }}
 
       # Tell Dokploy to pull + redeploy the new image (closes the loop — the
       # Vercel-like "push -> live" flow). Each branch maps to its own Dokploy

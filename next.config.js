@@ -76,6 +76,12 @@ if (isBuild && process.env.NODE_ENV !== 'development') {
 // route file (which bundles the whole JSON into every function's chunk and
 // pushed the Vercel build close to its 4GB heap ceiling).
 const { version: APP_VERSION } = require('./package.json');
+const { buildAppRelease } = require('./src/lib/monitoring/app-release');
+
+// Release name for error monitoring: package version plus the short commit of
+// the build when the image build passes GIT_COMMIT_SHA (see Dockerfile and
+// .github/workflows/build-and-push.yml). Local builds get the version alone.
+const APP_RELEASE = buildAppRelease(APP_VERSION, process.env.GIT_COMMIT_SHA);
 
 const nextConfig = {
   reactStrictMode: true,
@@ -84,8 +90,10 @@ const nextConfig = {
 
   // Inlined at build time. Surfaces in /api/health so operators can verify
   // which build is live in a given environment. See repo CLAUDE.md → Versioning.
+  // APP_RELEASE is read by instrumentation.ts and instrumentation-client.ts.
   env: {
     APP_VERSION,
+    APP_RELEASE,
   },
 
   typescript: {
