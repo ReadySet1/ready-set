@@ -13,8 +13,9 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   /* CI serves a production build, so 4 workers (one per runner vCPU) fit.
    * Specs that mutate shared account state run in order via
-   * test.describe.configure({ mode: 'default' }). */
-  workers: process.env.CI ? 4 : undefined,
+   * test.describe.configure({ mode: 'default' }).
+   * Local runs are capped at 2 so parallel suites do not exhaust the machine. */
+  workers: process.env.CI ? 4 : 2,
   /* Reporter to use. See https://playwright.dev/docs/test-reporters
    * CI writes html + json so a report exists even when the run is cut short
    * by globalTimeout. The JSON goes to test-results/ because the html
