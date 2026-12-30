@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.16.3](https://github.com/ReadySet1/ready-set/compare/v2.16.2...v2.16.3) (2026-12-30)
+
+
+### Fixed
+
+* **monitoring:** send a release with every error event ([a4135d3](https://github.com/ReadySet1/ready-set/commit/a4135d3a07ae376ca513af7f8720c6ac22435f60))
+* **monitoring:** send a release with every error event ([16c1717](https://github.com/ReadySet1/ready-set/commit/16c17179addfbe3e4f396055ed550b8e53286a34))
+* **order-status:** keep the "Order Not Found" card clear of the site header ([75b7fce](https://github.com/ReadySet1/ready-set/commit/75b7fcef7b61363ecaf063f232eb78238298cc7b))
+* **order-status:** keep the "Order Not Found" card clear of the site header ([4e10937](https://github.com/ReadySet1/ready-set/commit/4e109379c5fd6fbee53edc657a442234674c6909))
+
 ## [2.16.2](https://github.com/ReadySet1/ready-set/compare/v2.16.1...v2.16.2) (2026-12-28)
 
 
