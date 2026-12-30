@@ -29,14 +29,10 @@ if (!dsn) {
     // use the shared resolver so dev deploys don't report as production)
     environment: getSentryEnvironment(),
 
-    // Release tracking for better error grouping and deploy tracking
-    // Uses Vercel's git commit SHA environment variables for automatic release tracking
-    // For non-Vercel deployments, set NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA manually to your commit SHA
-    // This enables:
-    // - Better error grouping by release version
-    // - Deploy tracking in Sentry dashboard
-    // - Commit-specific error attribution
-    release: process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_GIT_COMMIT_SHA,
+    // Release name, e.g. "ready-set@2.16.2+75b7fce": package version plus the
+    // short commit of the image. Inlined at build time by next.config.js
+    // (`env.APP_RELEASE`), so the browser and the server report the same value.
+    release: process.env.APP_RELEASE,
 
     // Adjust this value in production, or use tracesSampler for greater control
     // Configurable via SENTRY_TRACES_SAMPLE_RATE environment variable

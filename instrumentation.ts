@@ -23,7 +23,8 @@ function initSentryForCurrentRuntime(): void {
   const baseConfig = {
     dsn,
     environment: getSentryEnvironment(),
-    release: process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_GIT_COMMIT_SHA,
+    // Inlined at build time by next.config.js (`env.APP_RELEASE`).
+    release: process.env.APP_RELEASE,
     tracesSampleRate: getSampleRate(),
     debug: false,
   };
