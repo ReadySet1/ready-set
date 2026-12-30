@@ -5,8 +5,8 @@
     {
       "version": "2.16.3",
       "date": "2026-12-30",
-      "title": "Release 2.16.3",
-      "summary": "",
+      "title": "A clearer \"Order Not Found\" page",
+      "summary": "When an order cannot be found, the message now shows in full below the site menu.",
       "changes": [
         {
           "text": "The \"Order Not Found\" page no longer hides behind the site menu.",
