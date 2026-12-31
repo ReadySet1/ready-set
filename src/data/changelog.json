@@ -3,6 +3,22 @@
   "subtitle": "Product updates, in plain language",
   "entries": [
     {
+      "version": "2.16.3",
+      "date": "2026-12-30",
+      "title": "A clearer \"Order Not Found\" page",
+      "summary": "When an order cannot be found, the message now shows in full below the site menu.",
+      "changes": [
+        {
+          "text": "The \"Order Not Found\" page no longer hides behind the site menu.",
+          "type": "fixed"
+        }
+      ],
+      "link": {
+        "label": "Technical details",
+        "url": "https://github.com/ReadySet1/ready-set/releases/tag/v2.16.3"
+      }
+    },
+    {
       "version": "2.16.2",
       "date": "2026-12-28",
       "title": "Fixes for managing user accounts",
