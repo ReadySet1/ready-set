@@ -64,9 +64,6 @@ import { useDeliveryStatusRealtime } from "@/hooks/tracking/useDeliveryStatusRea
 import { RealtimeStatusIndicator } from "./ui/RealtimeStatusIndicator";
 import { DeliveryTimeline } from "@/components/Delivery/DeliveryTimeline";
 
-// Make sure the bucket name is user-assets
-const STORAGE_BUCKET = "user-assets";
-
 interface SingleOrderProps {
   onDeleteSuccess: () => void;
   showHeader?: boolean;
@@ -294,61 +291,6 @@ const SingleOrder: React.FC<SingleOrderProps> = ({
     },
   });
 
-  // Check for bucket existence but don't try to create it (requires admin privileges)
-  const ensureStorageBucketExists = useCallback(async () => {
-    try {
-      const session = await getValidSession();
-
-      if (!session) {
-        console.error("Authentication error: no session");
-        return;
-      }
-
-      // Check if the bucket exists
-      const { data: buckets, error: bucketsError } =
-        await supabase.storage.listBuckets();
-
-      if (bucketsError) {
-        console.error("Error listing buckets:", bucketsError.message);
-
-        // Don't try to create the bucket - just log the error
-        if (bucketsError.message.includes("permission")) {
-          // Permission error listing buckets - this is expected for non-admin users
-        }
-        return;
-      }
-
-      // Just check if the bucket exists, don't try to create it
-      const bucketExists =
-        buckets &&
-        Array.isArray(buckets) &&
-        buckets.some((bucket) => bucket.name === STORAGE_BUCKET);
-
-      if (!bucketExists) {
-        // Test accessing the bucket to see if it's actually accessible
-        const { data, error: accessError } = await supabase.storage
-          .from(STORAGE_BUCKET)
-          .list();
-
-        if (accessError) {
-          if (accessError.message.includes("not found")) {
-            console.error(
-              `Bucket '${STORAGE_BUCKET}' does not exist or is not accessible`,
-            );
-            toast.error(
-              "File storage is not configured properly. Please contact support.",
-            );
-          } else {
-          }
-        } else {
-        }
-      } else {
-      }
-    } catch (error) {
-      console.error("Error checking storage bucket:", error);
-    }
-  }, [supabase, getValidSession]);
-
   // `silent` reloads in place (realtime updates): no loading skeleton, and a
   // failure keeps the order already on screen with no toast or redirect.
   const fetchOrderDetails = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
@@ -362,6 +304,10 @@ const SingleOrder: React.FC<SingleOrderProps> = ({
       setIsLoading(true);
       setLoadError(null);
     }
+
+    // A missing order is explained by the "Order Not Found" card, so it gets
+    // no error toast. The toast is for real load failures.
+    let orderNotFound = false;
 
     try {
       const session = await getValidSession();
@@ -405,8 +351,9 @@ const SingleOrder: React.FC<SingleOrderProps> = ({
         console.error(
           `Order API error (${orderResponse.status}): ${errorText}`,
         );
+        orderNotFound = orderResponse.status === 404;
         if (!silent) {
-          setLoadError(orderResponse.status === 404 ? "not_found" : "failed");
+          setLoadError(orderNotFound ? "not_found" : "failed");
         }
         throw new Error(
           `HTTP error! status: ${orderResponse.status}, details: ${errorText}`,
@@ -505,7 +452,9 @@ const SingleOrder: React.FC<SingleOrderProps> = ({
       }
       if (!silent) {
         setLoadError((current) => current ?? "failed");
-        toast.error("Failed to load order details");
+        if (!orderNotFound) {
+          toast.error("Failed to load order details");
+        }
       }
     } finally {
       if (!silent) {
@@ -526,8 +475,7 @@ const SingleOrder: React.FC<SingleOrderProps> = ({
   // Fetch order details on mount
   useEffect(() => {
     fetchOrderDetails();
-    ensureStorageBucketExists(); // Add this line to check the bucket on mount
-  }, [fetchOrderDetails, ensureStorageBucketExists]);
+  }, [fetchOrderDetails]);
 
   // Fetch drivers on mount - only for non-VENDOR users
   // Wait for rolesLoaded to ensure we know the user's role before making the API call
@@ -916,9 +864,10 @@ const SingleOrder: React.FC<SingleOrderProps> = ({
   // Outside the admin area the site header overlays the top of the page. The
   // loaded order clears it with pt-16 + mt-20 (9rem); the loading, not-found
   // and error screens need the same offset or they render under the menu.
-  const stateTopPadding = effectivePermissions.canViewOrderTitle
-    ? "pt-8"
-    : "pt-36";
+  // The offset follows the layout, not the role: an admin on /order-status
+  // sees the site header too.
+  const hasSiteHeader = !(pathname ?? "").startsWith("/admin");
+  const stateTopPadding = hasSiteHeader ? "pt-36" : "pt-8";
 
   if (isLoading) {
     return <OrderSkeleton topPadding={stateTopPadding} />;
@@ -971,7 +920,7 @@ const SingleOrder: React.FC<SingleOrderProps> = ({
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4 }}
-        className={`container mx-auto px-6 pb-8 ${effectivePermissions.canViewOrderTitle ? "pt-8" : "pt-16"}`}
+        className={`container mx-auto px-6 pb-8 ${hasSiteHeader ? "pt-16" : "pt-8"}`}
       >
         {/* Mobile logo */}
         <div className="flex justify-center py-4 md:hidden">
@@ -986,7 +935,7 @@ const SingleOrder: React.FC<SingleOrderProps> = ({
         <div className="mb-8">
           {/* Title Section */}
           <div
-            className={`mb-6 ${effectivePermissions.canViewOrderTitle ? "mt-8" : "mt-20"}`}
+            className={`mb-6 ${hasSiteHeader ? "mt-20" : "mt-8"}`}
           >
             <div className="flex items-start justify-between">
               <div className="flex-1">
