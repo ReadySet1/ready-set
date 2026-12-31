@@ -48,12 +48,6 @@ const mockSupabase = {
       })),
     })),
   })),
-  storage: {
-    listBuckets: jest.fn().mockResolvedValue({
-      data: [{ name: "user-assets" }],
-      error: null,
-    }),
-  },
 };
 
 jest.mock("@/utils/supabase/client", () => ({
