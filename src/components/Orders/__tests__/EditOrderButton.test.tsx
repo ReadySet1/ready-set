@@ -58,12 +58,6 @@ const mockSupabase = {
       })),
     })),
   })),
-  storage: {
-    listBuckets: jest.fn().mockResolvedValue({
-      data: [{ name: "user-assets" }],
-      error: null,
-    }),
-  },
 };
 
 jest.mock("@/utils/supabase/client", () => ({
@@ -163,6 +157,7 @@ jest.mock("@/components/Orders/ui/CustomerEditOrderDialog", () => ({
     ) : null,
 }));
 
+import toast from "react-hot-toast";
 import SingleOrder from "@/components/Orders/SingleOrder";
 import SingleOnDemandOrder from "@/components/Orders/OnDemand/SingleOnDemandOrder";
 
@@ -275,6 +270,8 @@ describe("Edit Order button on the admin order detail pages", () => {
       expect(
         await screen.findByRole("heading", { name: "Order Not Found" }),
       ).toBeInTheDocument();
+      // #882: the card already explains a missing order.
+      expect(toast.error).not.toHaveBeenCalled();
     });
 
     it("shows a load error, not Order Not Found, when the request fails otherwise", async () => {
@@ -284,6 +281,7 @@ describe("Edit Order button on the admin order detail pages", () => {
       expect(
         await screen.findByRole("heading", { name: "Unable to Load Order" }),
       ).toBeInTheDocument();
+      expect(toast.error).toHaveBeenCalledWith("Failed to load order details");
       expect(
         screen.queryByRole("heading", { name: "Order Not Found" }),
       ).not.toBeInTheDocument();
@@ -325,6 +323,12 @@ describe("Edit Order button on the admin order detail pages", () => {
       expect(
         await screen.findByRole("heading", { name: "Order Not Found" }),
       ).toBeInTheDocument();
+      // #882: the card already explains a missing order.
+      expect(toast.error).not.toHaveBeenCalled();
+      // #892: the admin area has no site header, so no header offset.
+      const shell = screen.getByTestId("order-state-shell");
+      expect(shell).toHaveClass("pt-8");
+      expect(shell).not.toHaveClass("pt-36");
     });
 
     it("shows a load error, not Order Not Found, when the request fails otherwise", async () => {
@@ -334,6 +338,7 @@ describe("Edit Order button on the admin order detail pages", () => {
       expect(
         await screen.findByRole("heading", { name: "Unable to Load Order" }),
       ).toBeInTheDocument();
+      expect(toast.error).toHaveBeenCalledWith("Failed to load order details");
       expect(
         screen.queryByRole("heading", { name: "Order Not Found" }),
       ).not.toBeInTheDocument();
@@ -380,15 +385,15 @@ describe("Edit Order button on the admin order detail pages", () => {
       expect(await screen.findByTestId("order-skeleton")).toHaveClass("pt-36");
     });
 
-    it("adds no header offset to the not-found card for admins", async () => {
+    // #892: the offset follows the layout, not the role. An admin on this
+    // route sees the site header too.
+    it("keeps the not-found card clear of the site header for admins too", async () => {
       mockUserRole = "admin";
       mockOrderApi(() => jsonResponse(404, { message: "Order not found" }));
       render(<SingleOrder onDeleteSuccess={jest.fn()} showHeader={true} />);
 
       await screen.findByRole("heading", { name: "Order Not Found" });
-      const shell = screen.getByTestId("order-state-shell");
-      expect(shell).toHaveClass("pt-8");
-      expect(shell).not.toHaveClass("pt-36");
+      expect(screen.getByTestId("order-state-shell")).toHaveClass("pt-36");
     });
 
     it("vendor owner sees Edit Order and gets the customer dialog", async () => {

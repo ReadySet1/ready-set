@@ -50,9 +50,6 @@ import { orderTimezone, timezoneAbbreviation } from "@/lib/utils/address-timezon
 import { UserType } from "@/types/client-enums";
 import { useDeliveryStatusRealtime } from "@/hooks/tracking/useDeliveryStatusRealtime";
 
-// Make sure the bucket name is user-assets
-const STORAGE_BUCKET = "user-assets";
-
 interface SingleOnDemandOrderProps {
   onDeleteSuccess: () => void;
   showHeader?: boolean;
@@ -198,68 +195,6 @@ const SingleOnDemandOrder: React.FC<SingleOnDemandOrderProps> = ({
     isDriver: false,
   });
 
-  // Check for bucket existence but don't try to create it (requires admin privileges)
-  const ensureStorageBucketExists = useCallback(async () => {
-    try {
-      // Refresh auth session
-      const {
-        data: { session },
-        error: sessionError,
-      } = await supabase.auth.getSession();
-
-      if (sessionError || !session) {
-        console.error("Authentication error:", sessionError?.message);
-        return;
-      }
-
-      // Check if the bucket exists
-      const { data: buckets, error: bucketsError } =
-        await supabase.storage.listBuckets();
-
-      if (bucketsError) {
-        console.error("Error listing buckets:", bucketsError.message);
-
-        // Don't try to create the bucket - just log the error
-        if (bucketsError.message.includes("permission")) {
-          // Permission error listing buckets - this is expected for non-admin users
-        }
-        return;
-      }
-
-      // Just check if the bucket exists, don't try to create it
-      const bucketExists =
-        buckets &&
-        Array.isArray(buckets) &&
-        buckets.some((bucket) => bucket.name === STORAGE_BUCKET);
-
-      if (!bucketExists) {
-        // Test accessing the bucket to see if it's actually accessible
-        const { data, error: accessError } = await supabase.storage
-          .from(STORAGE_BUCKET)
-          .list();
-
-        if (accessError) {
-          if (accessError.message.includes("not found")) {
-            console.error(
-              `Bucket '${STORAGE_BUCKET}' does not exist or is not accessible`,
-            );
-            toast.error(
-              "File storage is not configured properly. Please contact support.",
-            );
-          } else {
-            // Cannot access bucket contents but it might exist
-          }
-        } else {
-          // Bucket is accessible and working properly
-        }
-      } else {
-        // Bucket found in the list and should be accessible
-      }
-    } catch (error) {
-      console.error("Error checking storage bucket:", error);
-    }
-  }, [supabase]);
-
   // `silent` reloads in place (realtime updates): no loading skeleton, and a
   // failure keeps the order already on screen with no toast or redirect.
   const fetchOrderDetails = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
@@ -273,6 +208,10 @@ const SingleOnDemandOrder: React.FC<SingleOnDemandOrderProps> = ({
       setIsLoading(true);
       setLoadError(null);
     }
+
+    // A missing order is explained by the "Order Not Found" card, so it gets
+    // no error toast. The toast is for real load failures.
+    let orderNotFound = false;
 
     try {
       // Refresh auth session before making the request
@@ -321,8 +260,9 @@ const SingleOnDemandOrder: React.FC<SingleOnDemandOrderProps> = ({
         console.error(
           `Order API error (${orderResponse.status}): ${errorText}`,
         );
+        orderNotFound = orderResponse.status === 404;
         if (!silent) {
-          setLoadError(orderResponse.status === 404 ? "not_found" : "failed");
+          setLoadError(orderNotFound ? "not_found" : "failed");
         }
         throw new Error(
           `HTTP error! status: ${orderResponse.status}, details: ${errorText}`,
@@ -420,7 +360,9 @@ const SingleOnDemandOrder: React.FC<SingleOnDemandOrderProps> = ({
       }
       if (!silent) {
         setLoadError((current) => current ?? "failed");
-        toast.error("Failed to load order details");
+        if (!orderNotFound) {
+          toast.error("Failed to load order details");
+        }
       }
     } finally {
       if (!silent) {
@@ -465,8 +407,7 @@ const SingleOnDemandOrder: React.FC<SingleOnDemandOrderProps> = ({
   // Fetch order details on mount
   useEffect(() => {
     fetchOrderDetails();
-    ensureStorageBucketExists(); // Add this line to check the bucket on mount
-  }, [fetchOrderDetails, ensureStorageBucketExists]);
+  }, [fetchOrderDetails]);
 
   // Fetch drivers on mount - only for non-VENDOR users
   useEffect(() => {
